@@ -218,9 +218,10 @@ TELEGRAM_SESSION_CHANNEL_ID=-1001234567890
 
 `TELEGRAM_SESSION_CHANNEL_ID` enables OpenCode V2 execution completion and
 failure notices. Grant the bot posting rights in that channel before enabling
-it. A `/goal` completion is published when the built-in goal reports `complete`;
-intermediate successes are suppressed. Questions and permission requests still
-go to `TELEGRAM_USER_ID`. Deploy the relay before installing the updated plugin;
+it. The built-in `/goal` emits a notice when the goal reports `complete` or
+`paused`; intermediate successes are suppressed. Pause notices are immediate,
+including while the session is focused, and respect quiet hours. Questions and
+permission requests still go to `TELEGRAM_USER_ID`. Deploy the relay before installing the updated plugin;
 a relay without the channel configuration handles interactive requests as before.
 
 The deploy user must be allowed to run Docker and write only

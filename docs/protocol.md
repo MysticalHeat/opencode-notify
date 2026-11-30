@@ -11,7 +11,8 @@ WebSocket).
 
 `POST /v1/session-notices` takes the paired client token in the
 `Authorization: Bearer …` header and a JSON body with `eventId`, `sessionId`,
-`outcome` (`succeeded`, `failed`, or `goal_succeeded`), and an optional `title`.
+`outcome` (`succeeded`, `failed`, `goal_succeeded`, or `goal_paused`), and an
+optional `title`.
 Use a stable `eventId` across repeats. The relay deduplicates it per paired
 client in SQLite and returns `204` for an accepted or already claimed event.
 The destination is configured on the relay, independently of the bot's

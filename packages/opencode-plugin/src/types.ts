@@ -8,6 +8,7 @@ export type NotifyEventType =
 	| "question.asked"
 	| "permission.asked"
 	| "permission.updated"
+	| "goal.paused"
 	| "session.error"
 	| "session.idle"
 	| "session.status"

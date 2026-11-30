@@ -54,6 +54,7 @@ export function trackV2Goals(ctx: Plugin.Context, signal: AbortSignal) {
 			const goal = goalState(rawGoal)
 			if (goal && goalExecutions.has(sessionID)) goalExecutions.set(sessionID, true)
 			if (goal?.status === "complete") return { type: "notify.goal.succeeded", id: `goal:${goal.id}`, data: { sessionID } }
+			if (goal?.status === "paused" && event.id) return { type: "notify.goal.paused", id: event.id, data: { sessionID } }
 			return
 		}
 		if (event.type === "session.execution.started") {

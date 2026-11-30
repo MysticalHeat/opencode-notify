@@ -1,4 +1,5 @@
 import type { Plugin, PluginInput } from "@opencode-ai/plugin"
+import type { SessionNotice } from "@repo/protocol"
 import { resolve } from "node:path"
 import type {
 	NotifyPluginConfig,
@@ -92,6 +93,7 @@ export function normalizeEventType(
 		eventType === "question.asked" ||
 		eventType === "permission.asked" ||
 		eventType === "permission.updated" ||
+		eventType === "goal.paused" ||
 		eventType === "session.error" ||
 		eventType === "session.idle"
 	) {
@@ -239,6 +241,14 @@ export function summarizeEvent(
 				message: "Permission updated.",
 				sound: config.sounds?.permission ?? DEFAULT_CONFIG.sounds?.permission,
 			}
+		case "goal.paused":
+			return {
+				sessionID,
+				title: "Goal paused",
+				context: sessionContext,
+				message: "The goal is on hold.",
+				sound: config.sounds?.idle ?? DEFAULT_CONFIG.sounds?.idle,
+			}
 		case "session.error":
 			return {
 				sessionID,
@@ -329,11 +339,12 @@ export function createNotifyPlugin(
 
 			const info = summarizeEvent(normalizedType, event, config, session)
 			const eventId = toText(getProps(event)?.sessionNoticeId)
-			if (eventId && (normalizedType === "session.idle" || normalizedType === "session.error")) {
-				// V2 execution events lack a location and may reach more than one plugin instance.
+			if (eventId && (normalizedType === "session.idle" || normalizedType === "session.error" || normalizedType === "goal.paused")) {
+				// V2 execution events can reach more than one plugin instance.
 				if (!session.directory || resolve(session.directory) !== resolve(input.directory)) return
-				let outcome: "failed" | "goal_succeeded" | "succeeded" = "succeeded"
+				let outcome: SessionNotice["outcome"] = "succeeded"
 				if (normalizedType === "session.error") outcome = "failed"
+				else if (normalizedType === "goal.paused") outcome = "goal_paused"
 				else if (getProps(event)?.goalCompleted === true) outcome = "goal_succeeded"
 				void deps?.publishSessionNotice?.({
 					eventId,
@@ -388,6 +399,11 @@ export function createNotifyPlugin(
 			}
 			const type = normalizeEventType(event)
 			if (!type) return
+			if (type === "session.error" || type === "goal.paused") {
+				const key = toText(props.sessionNoticeId) ?? `${type}:${sessionID}`
+				if (tracker.shouldSend(key)) void deliverNotification(event, type)
+				return
+			}
 			const requestKind = type === "question.asked" ? "question" : type === "permission.asked" || type === "permission.updated" ? "permission" : undefined
 			const requestID = getRequestID(props)
 			const callID = getCallID(props)
@@ -395,12 +411,8 @@ export function createNotifyPlugin(
 			const goalNoticeId = props.goalCompleted === true ? toText(props.sessionNoticeId) : undefined
 			const key = requestKind
 				? names.map(name => aliases.get(name)).find(Boolean) ?? names[0] ?? `${requestKind}:${sessionID}:unknown`
-				: goalNoticeId ?? `${type === "session.idle" ? "idle" : "error"}:${sessionID}`
+				: goalNoticeId ?? `idle:${sessionID}`
 			for (const name of names) aliases.set(name, key)
-			if (type === "session.error") {
-				if (tracker.shouldSend(toText(props.sessionNoticeId) ?? key)) void deliverNotification(event, type)
-				return
-			}
 			const existing = pending.get(key)
 			if (existing) {
 				// Keep the original deadline while allowing richer repeated request data.

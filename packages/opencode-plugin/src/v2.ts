@@ -35,6 +35,7 @@ export function normalizeV2Event(event: { id?: string; type: string; data: unkno
 	}
 	if (event.type === "form.replied" || event.type === "form.cancelled") return { type: "question.replied", properties: data }
 	if (event.type === "permission.asked") return { type: "permission.v2.asked", properties: data }
+	if (event.type === "notify.goal.paused") return { type: "goal.paused", properties: { ...data, sessionNoticeId: event.id } }
 	if (event.type === "session.execution.succeeded" || event.type === "session.execution.failed" || event.type === "notify.goal.succeeded") {
 		return {
 			type: event.type === "session.execution.failed" ? "session.error" : "session.idle",
