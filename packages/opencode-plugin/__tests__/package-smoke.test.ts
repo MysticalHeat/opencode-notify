@@ -109,7 +109,7 @@ describe("package smoke: npm pack integrity", () => {
     )
 
     execSync(
-      `npm install --offline --ignore-scripts --no-audit --no-fund --package-lock=false --legacy-peer-deps "${tarballPath}"`,
+      `npm install --prefer-offline --ignore-scripts --no-audit --no-fund --package-lock=false --legacy-peer-deps "${tarballPath}"`,
       {
         cwd: testProject,
         stdio: "pipe",

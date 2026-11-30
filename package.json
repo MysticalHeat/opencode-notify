@@ -23,7 +23,13 @@
     "turbo": "^2.5.0",
     "typescript": "^5.8.0",
     "typescript-eslint": "^8.43.0",
-    "vitest": "^3.2.0"
+    "vitest": "^4.1.11"
+  },
+  "overrides": {
+    "@opencode-ai/plugin": {
+      "effect": "4.1.7",
+      "zod": "4.6.7"
+    }
   },
   "packageManager": "npm@11.8.0",
   "engines": {
