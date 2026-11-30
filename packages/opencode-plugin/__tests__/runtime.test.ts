@@ -88,6 +88,28 @@ describe("OpenCodeNotifyPlugin pairing", () => {
 		await hooks.dispose?.()
 	})
 
+	it("sends lifecycle events over HTTPS with the newly paired token", async () => {
+		const fetch = vi.fn().mockResolvedValueOnce(pairingResponse("ABCD-1234"))
+			.mockResolvedValueOnce(new Response(null, { status: 204 }))
+		vi.stubGlobal("fetch", fetch)
+		const hooks = await OpenCodeNotifyPlugin(input())
+		const publish = createNotifyPlugin.mock.lastCall![1].publishSessionNotice
+		const notice = { eventId: "e1", sessionId: "s1", outcome: "succeeded" }
+		await publish(notice)
+		expect(fetch).toHaveBeenCalledTimes(1)
+
+		const onTokenIssued = relayBridgeInstances[0]!.options.onTokenIssued as (token: string, clientId: string) => Promise<void>
+		await onTokenIssued("issued-token", "client-002")
+		await publish(notice)
+		expect(fetch).toHaveBeenLastCalledWith(new URL("https://relay.example.com/v1/session-notices"), expect.objectContaining({
+			method: "POST",
+			headers: { authorization: "Bearer issued-token", "content-type": "application/json" },
+			body: JSON.stringify(notice),
+			redirect: "error",
+		}))
+		await hooks.dispose?.()
+	})
+
 	it("replaces an expired pairing code without restarting OpenCode", async () => {
 		const showToast = vi.fn().mockResolvedValue({})
 		vi.stubGlobal("fetch", vi.fn()

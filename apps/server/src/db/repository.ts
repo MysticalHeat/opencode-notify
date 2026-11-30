@@ -146,6 +146,8 @@ export interface Repository {
   updateRequestStatus(id: string, status: RequestStatus): RequestRow;
   expireRequests(): number;
   claimTelegramNotice(id: string): boolean;
+  claimTelegramSessionNotice(clientId: string, eventId: string): boolean;
+  releaseTelegramSessionNotice(clientId: string, eventId: string): void;
   releaseTelegramNotice(id: string): void;
   saveTelegramNotice(id: string, messageId: number): void;
   findTelegramNotice(id: string): number | undefined;
@@ -736,6 +738,15 @@ export function createRepository(db: Database.Database): Repository {
       return db.prepare(`UPDATE requests SET telegram_send_state = 'sending'
         WHERE id = ? AND status = 'pending' AND telegram_send_state IS NULL
         AND julianday(expires_at) > julianday('now')`).run(id).changes === 1;
+    },
+
+    claimTelegramSessionNotice(clientId: string, eventId: string): boolean {
+      return db.prepare(`INSERT INTO telegram_session_notices (client_id, event_id) VALUES (?, ?)
+        ON CONFLICT (client_id, event_id) DO NOTHING`).run(clientId, eventId).changes === 1;
+    },
+
+    releaseTelegramSessionNotice(clientId: string, eventId: string): void {
+      db.prepare("DELETE FROM telegram_session_notices WHERE client_id = ? AND event_id = ?").run(clientId, eventId);
     },
 
     releaseTelegramNotice(id: string): void {

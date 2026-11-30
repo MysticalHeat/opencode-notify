@@ -8,7 +8,7 @@ import { createServer, type Server, type Socket } from "node:net"
 export type PresenceFocus = "focused" | "blurred" | "unknown"
 export type PresenceStatus = "focused" | "not-focused" | "unknown"
 export interface PresenceSnapshot { focus: PresenceFocus; sessionId: string | null }
-export interface PresenceBrokerOptions { socketPath?: string; ttlMs?: number; maxClients?: number }
+export interface PresenceBrokerOptions { socketPath?: string; token?: string; ttlMs?: number; maxClients?: number }
 
 /** A socket path must live directly inside a private, user-owned directory. */
 async function checkDirectory(path: string): Promise<void> {
@@ -126,6 +126,7 @@ export class PresenceBroker {
 	private readonly clients = new Map<Socket, { snapshot?: PresenceSnapshot; updated: number }>()
 	private readonly ttlMs: number
 	private readonly maxClients: number
+	private readonly token?: string
 	private readonly ownedDirectory?: string
 	private closed = false
 
@@ -133,6 +134,7 @@ export class PresenceBroker {
 		this.socketPath = path
 		this.ttlMs = options.ttlMs ?? 15_000
 		this.maxClients = options.maxClients ?? 64
+		this.token = options.token
 		this.ownedDirectory = ownedDirectory
 		this.server = createServer(socket => this.accept(socket))
 		// Errors after startup must not terminate the host process.
@@ -174,7 +176,7 @@ export class PresenceBroker {
 				buffer = buffer.slice(end + 1)
 				try {
 					const message: unknown = JSON.parse(line)
-					if (!validSnapshot(message)) throw new Error("Invalid presence message")
+					if (!validSnapshot(message) || (this.token && (message as PresenceSnapshot & { token?: unknown }).token !== this.token)) throw new Error("Invalid presence message")
 					this.clients.set(socket, { snapshot: message, updated: Date.now() })
 				} catch { this.clients.delete(socket); socket.destroy(); return }
 			}

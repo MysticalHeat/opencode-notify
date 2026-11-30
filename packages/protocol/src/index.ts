@@ -1,4 +1,6 @@
 export { PROTOCOL_VERSION } from "./messages.js";
+export { SESSION_NOTICE_PATH, sessionNoticeSchema } from "./session-notice.js";
+export type { SessionNotice } from "./session-notice.js";
 
 export {
   // schemas

@@ -1,6 +1,11 @@
 import { createConnection, type Socket } from "node:net"
+import { lstatSync } from "node:fs"
+import { basename, dirname, isAbsolute, join } from "node:path"
+import { tmpdir } from "node:os"
 import type { TuiPlugin } from "@opencode-ai/plugin/tui"
+import type { Plugin as V2TuiPlugin } from "@opencode/plugin/tui"
 import { discoverPresence, tuiPresenceKey, type PresenceFocus, type PresenceSnapshot } from "./presence.js"
+import { presenceRpc } from "./presence-rpc.js"
 
 export interface PresenceTuiApi {
 	route: { readonly current: { name: string; params?: Record<string, unknown> } }
@@ -9,7 +14,17 @@ export interface PresenceTuiApi {
 	readonly client?: unknown
 	state?: { readonly path: { readonly directory: string } }
 }
-export interface PresenceTuiOptions { socketPath?: string; heartbeatMs?: number; pollMs?: number; reconnectMs?: number }
+export interface PresenceTuiOptions { socketPath?: string; token?: string; heartbeatMs?: number; pollMs?: number; reconnectMs?: number }
+
+function safeV2Socket(path: string, explicit: boolean): boolean {
+	try {
+		if (!isAbsolute(path) || !process.getuid) return false
+		const dir = dirname(path)
+		if (!explicit && (!dir.startsWith(join(tmpdir(), "oc-presence-")) || basename(path) !== "socket")) return false
+		const folder = lstatSync(dir), socket = lstatSync(path)
+		return folder.isDirectory() && (folder.mode & 0o077) === 0 && folder.uid === process.getuid() && socket.isSocket() && socket.uid === process.getuid()
+	} catch { return false }
+}
 
 /** Start a TUI reporter. The socket path must identify the specific server, not just its working directory. */
 export function startPresenceTui(api: PresenceTuiApi, options: PresenceTuiOptions = {}): () => void {
@@ -41,7 +56,7 @@ export function startPresenceTui(api: PresenceTuiApi, options: PresenceTuiOption
 		const route = api.route.current
 		const id = route.name === "session" ? route.params?.sessionID : undefined
 		const snapshot: PresenceSnapshot = { focus, sessionId: typeof id === "string" && id.length > 0 && id.length <= 512 ? id : null }
-		const message = JSON.stringify(snapshot)
+		const message = JSON.stringify(options.token ? { ...snapshot, token: options.token } : snapshot)
 		if (force || message !== last || Date.now() - lastSent >= heartbeatMs) {
 			// A stuck peer must not allow an unbounded write queue.
 			if (socket.writableLength > 4096) { socket.destroy(); return }
@@ -103,4 +118,42 @@ export const OpenCodeNotifyTui: TuiPlugin = async (api, options) => {
 	startPresenceTui(api as unknown as PresenceTuiApi, { socketPath: typeof options?.socketPath === "string" ? options.socketPath : undefined })
 }
 
-export default { id: "@nomli/opencode-notify-tui", tui: OpenCodeNotifyTui }
+const v2Tui = {
+	id: "@nomli/opencode-notify-tui",
+	setup(context) {
+		const controller = new AbortController()
+		const api: PresenceTuiApi = {
+			route: { get current() { const route = context.ui.router.current(); return route.type === "session" ? { name: "session", params: { sessionID: route.sessionID } } : { name: route.type } } },
+			renderer: context.renderer,
+			lifecycle: { signal: controller.signal, onDispose: () => {} },
+		}
+		let stop: (() => void) | undefined
+		let current = ""
+		let checking = false
+		const refresh = async () => {
+			if (checking || controller.signal.aborted) return
+			checking = true
+			try {
+				const response = await context.client.rpc(presenceRpc).get({}, { location: context.location ?? context.data.location.default(), signal: AbortSignal.timeout(3000) }) as { socketPath?: unknown; token?: unknown }
+				if (controller.signal.aborted) return
+				if (typeof response.socketPath !== "string" || !response.socketPath.startsWith("/") || typeof response.token !== "string" || !response.token) throw new Error("Invalid presence endpoint")
+				if (typeof context.options.socketPath === "string" && context.options.socketPath !== response.socketPath) throw new Error("Presence socket mismatch")
+				if (!safeV2Socket(response.socketPath, typeof context.options.socketPath === "string")) throw new Error("Unsafe presence socket")
+				const identity = JSON.stringify([response.socketPath, response.token])
+				if (identity !== current) {
+					stop?.()
+					stop = startPresenceTui(api, { socketPath: response.socketPath, token: response.token })
+					current = identity
+				}
+			} catch {
+				stop?.(); stop = undefined; current = ""
+			} finally { checking = false }
+		}
+		void refresh()
+		const timer = setInterval(() => void refresh(), 3000)
+		timer.unref?.()
+		return () => { clearInterval(timer); controller.abort(); stop?.() }
+	},
+} satisfies V2TuiPlugin.Definition
+
+export default { ...v2Tui, tui: OpenCodeNotifyTui }

@@ -1,5 +1,5 @@
 import { EventEmitter } from "node:events"
-import { mkdtemp, rm, stat, writeFile } from "node:fs/promises"
+import { chmod, mkdtemp, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createConnection, type Socket } from "node:net"
@@ -58,7 +58,8 @@ describe("presence broker", () => {
 		await writeFile(path, "keep")
 		await expect(PresenceBroker.start({ socketPath: path })).rejects.toThrow()
 		expect((await stat(path)).isFile()).toBe(true)
-		await expect(PresenceBroker.start({ socketPath: join(tmpdir(), "unsafe-presence.sock") })).rejects.toThrow(/private/)
+		await chmod(dir, 0o755)
+		await expect(PresenceBroker.start({ socketPath: join(dir, "unsafe-presence.sock") })).rejects.toThrow(/private/)
 	})
 
 	it("drops malformed messages and oversized frames", async () => {
@@ -68,6 +69,17 @@ describe("presence broker", () => {
 		await vi.waitFor(() => expect(instance.status("a")).toBe("focused"))
 		socket.write(`${"x".repeat(4097)}\n`)
 		await vi.waitFor(() => expect(instance.status("a")).toBe("unknown"))
+	})
+
+	it("only accepts presence reports carrying the broker's token", async () => {
+		const instance = await broker({ token: "correct-token" })
+		const wrong = await client(instance.socketPath)
+		wrong.write(`${JSON.stringify({ focus: "focused", sessionId: "a", token: "wrong" })}\n`)
+		await vi.waitFor(() => expect(wrong.destroyed).toBe(true))
+		expect(instance.status("a")).toBe("unknown")
+		const right = await client(instance.socketPath)
+		right.write(`${JSON.stringify({ focus: "focused", sessionId: "a", token: "correct-token" })}\n`)
+		await vi.waitFor(() => expect(instance.status("a")).toBe("focused"))
 	})
 })
 
