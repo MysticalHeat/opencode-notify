@@ -41,18 +41,34 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@opencode/client": "^2.4.3",
     "node-notifier": "^10.0.1"
   },
   "peerDependencies": {
     "@opencode-ai/plugin": "*",
-    "@opencode-ai/sdk": "*"
+    "@opencode-ai/sdk": "*",
+    "@opencode/plugin": "^2.3.0"
+  },
+  "peerDependenciesMeta": {
+    "@opencode/plugin": {
+      "optional": true
+    },
+    "@opencode-ai/plugin": {
+      "optional": true
+    },
+    "@opencode-ai/sdk": {
+      "optional": true
+    }
   },
   "devDependencies": {
     "@opencode-ai/plugin": "^1.17.18",
     "@opencode-ai/sdk": "*",
+    "@opencode/plugin": "^2.4.3",
     "@repo/protocol": "*",
+    "@types/ws": "^8.18.2",
     "tsup": "^8.5.0",
     "typescript": "^5.8.0",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.11",
+    "ws": "^8.23.0"
   }
 }

@@ -6,6 +6,7 @@ import { RelayBridge } from "./relay-bridge.js"
 import type { OpencodeClient } from "./opencode-client.js"
 import type { NotifyDeps } from "./types.js"
 import { PresenceBroker, registerPresence } from "./presence.js"
+import { v2Plugin } from "./v2.js"
 
 interface PairingCode {
 	code: string
@@ -188,4 +189,4 @@ return async (input: PluginInput) => {
 
 export const OpenCodeNotifyPlugin: Plugin = createOpenCodeNotifyPlugin()
 
-export default { id: "@nomli/opencode-notify", server: OpenCodeNotifyPlugin }
+export default { ...v2Plugin, server: OpenCodeNotifyPlugin }
