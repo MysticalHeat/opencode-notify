@@ -458,7 +458,12 @@ export function createBotAdapter(
     postRequest: notices.postRequest,
     cancelRequest: notices.cancelRequest,
     postSessionNotice: sessionChannelId === undefined ? undefined : async (notice) => {
-      const headings = { succeeded: "✅ Finished", failed: "❌ Failed", goal_succeeded: "🎯 Цель достигнута" };
+      const headings = {
+        succeeded: "✅ Finished",
+        failed: "❌ Failed",
+        goal_succeeded: "🎯 Цель достигнута",
+        goal_paused: "⏸ Цель на паузе",
+      };
       const session = notice.title ?? notice.sessionId;
       await bot.api.sendMessage(sessionChannelId, `${headings[notice.outcome]}\nSession: ${session}`, {
         link_preview_options: { is_disabled: true },

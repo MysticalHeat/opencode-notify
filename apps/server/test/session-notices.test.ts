@@ -55,6 +55,12 @@ describe("session notices", () => {
     expect((await post(goal)).statusCode).toBe(204);
     expect(send).toHaveBeenCalledTimes(3);
     expect(send).toHaveBeenLastCalledWith(channelId, "🎯 Цель достигнута\nSession: Example <title>", expect.any(Object));
+    const pause = { ...notice, eventId: "pause-1", outcome: "goal_paused" };
+    expect((await post(pause)).statusCode).toBe(204);
+    expect((await post(pause)).statusCode).toBe(204);
+    expect((await post({ ...pause, eventId: "pause-2" })).statusCode).toBe(204);
+    expect(send).toHaveBeenCalledTimes(5);
+    expect(send).toHaveBeenLastCalledWith(channelId, "⏸ Цель на паузе\nSession: Example <title>", expect.any(Object));
   });
 
   it("allows retry after a definitive Telegram rejection, but not after ambiguous delivery", async () => {

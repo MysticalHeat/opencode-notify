@@ -14,6 +14,22 @@ function context(form?: object) {
 }
 
 describe("OpenCode 2 compatibility", () => {
+	it("uses the native event ID for each pause, so a resumed goal can pause again", async () => {
+		const track = trackV2Goals(context(), new AbortController().signal)
+		const changed = (id: string, status: string) => track({
+			id,
+			type: "rpc.opencode.goal.changed",
+			data: { sessionID: "s1", goal: { id: "g1", status } },
+		})
+		for (const id of ["pause-1", "pause-2"]) {
+			expect(await changed(`resume-${id}`, "active")).toBeUndefined()
+			const paused = await changed(id, "paused")
+			expect(normalizeV2Event(paused!)).toEqual({
+				type: "goal.paused", properties: { sessionID: "s1", sessionNoticeId: id },
+			})
+		}
+	})
+
 	it("suppresses goal executions and emits completion only on the explicit goal transition", async () => {
 		const get = vi.fn().mockResolvedValue(null)
 		const track = trackV2Goals({ rpc: () => ({ get }) } as unknown as Plugin.Context, new AbortController().signal)

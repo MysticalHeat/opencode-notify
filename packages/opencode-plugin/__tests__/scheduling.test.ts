@@ -132,6 +132,15 @@ describe("unified scheduling", () => {
 		expect(publishSessionNotice).toHaveBeenLastCalledWith({
 			eventId: "goal:done", sessionId: "s", outcome: "goal_succeeded", title: "Example",
 		})
+		const pause = normalizeV2Event({ type: "notify.goal.paused", id: "pause-1", data: { sessionID: "focused" } })
+		await plugin.event!({ event: pause } as never)
+		await plugin.event!({ event: pause } as never)
+		await vi.advanceTimersByTimeAsync(0)
+		expect(publishSessionNotice).toHaveBeenCalledTimes(4)
+		expect(publishSessionNotice).toHaveBeenLastCalledWith({
+			eventId: "pause-1", sessionId: "focused", outcome: "goal_paused", title: "Example",
+		})
+		expect(sendDesktopNotification).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Goal paused" }))
 		await plugin.dispose?.()
 	})
 	it("keeps rich request data across sparse repeats and cancels hook aliases", async () => {
