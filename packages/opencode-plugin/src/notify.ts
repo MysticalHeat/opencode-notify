@@ -1,4 +1,5 @@
 import type { Plugin, PluginInput } from "@opencode-ai/plugin"
+import { resolve } from "node:path"
 import type {
 	NotifyPluginConfig,
 	PluginEventType,
@@ -171,6 +172,7 @@ export async function getSessionMetadata(
 			title: toText(data?.title),
 			parentID: toText(data?.parentID),
 			parentTitle: toText(parent?.title) ?? toText((data as Record<string, unknown> | undefined)?.parentTitle),
+			...(isRecord(data?.location) ? { directory: toText(data.location.directory) } : {}),
 		}
 	} catch {
 		return {}
@@ -248,9 +250,9 @@ export function summarizeEvent(
 		case "session.idle":
 			return {
 				sessionID,
-				title: "Ready for review",
+				title: props.goalCompleted === true ? "Goal complete" : "Ready for review",
 				context: sessionContext,
-				message: "Finished and ready for review.",
+				message: props.goalCompleted === true ? "The goal is complete." : "Finished and ready for review.",
 				sound: config.sounds?.idle ?? DEFAULT_CONFIG.sounds?.idle,
 			}
 		default:
@@ -320,12 +322,26 @@ export function createNotifyPlugin(
 			pending.delete(key)
 		}
 
-		async function deliverDesktop(event: EventLike, normalizedType: PluginEventType, valid: () => boolean = () => true): Promise<void> {
+		async function deliverNotification(event: EventLike, normalizedType: PluginEventType, valid: () => boolean = () => true): Promise<void> {
 			if (config.quietHours?.enabled && inQuietHours({ start: config.quietHours.start ?? "22:00", end: config.quietHours.end ?? "08:00" })) return
 			const { skip, session } = await shouldSkipChildSession(normalizedType, event, config, input.client)
 			if (skip || disposed || !valid()) return
 
 			const info = summarizeEvent(normalizedType, event, config, session)
+			const eventId = toText(getProps(event)?.sessionNoticeId)
+			if (eventId && (normalizedType === "session.idle" || normalizedType === "session.error")) {
+				// V2 execution events lack a location and may reach more than one plugin instance.
+				if (!session.directory || resolve(session.directory) !== resolve(input.directory)) return
+				let outcome: "failed" | "goal_succeeded" | "succeeded" = "succeeded"
+				if (normalizedType === "session.error") outcome = "failed"
+				else if (getProps(event)?.goalCompleted === true) outcome = "goal_succeeded"
+				void deps?.publishSessionNotice?.({
+					eventId,
+					sessionId: info.sessionID,
+					outcome,
+					title: session.title?.slice(0, 256),
+				})
+			}
 
 			await sendNotificationWithFallback({
 				preferCmux: canUseCmuxNotification(env, deps?.resolveExecutable),
@@ -376,10 +392,13 @@ export function createNotifyPlugin(
 			const requestID = getRequestID(props)
 			const callID = getCallID(props)
 			const names = requestKind ? [...new Set([requestID, callID].filter((id): id is string => !!id))].map(id => `${requestKind}:${sessionID}:${id}`) : []
-			const key = requestKind ? names.map(name => aliases.get(name)).find(Boolean) ?? names[0] ?? `${requestKind}:${sessionID}:unknown` : `${type === "session.idle" ? "idle" : "error"}:${sessionID}`
+			const goalNoticeId = props.goalCompleted === true ? toText(props.sessionNoticeId) : undefined
+			const key = requestKind
+				? names.map(name => aliases.get(name)).find(Boolean) ?? names[0] ?? `${requestKind}:${sessionID}:unknown`
+				: goalNoticeId ?? `${type === "session.idle" ? "idle" : "error"}:${sessionID}`
 			for (const name of names) aliases.set(name, key)
 			if (type === "session.error") {
-				if (tracker.shouldSend(key)) void deliverDesktop(event, type)
+				if (tracker.shouldSend(toText(props.sessionNoticeId) ?? key)) void deliverNotification(event, type)
 				return
 			}
 			const existing = pending.get(key)
@@ -407,7 +426,7 @@ export function createNotifyPlugin(
 				const delivery = {}
 				delivered.set(key, delivery)
 				relayBridge?.handleEvent(item.event)
-				void deliverDesktop(item.event, item.type, () => delivered.get(key) === delivery).finally(() => {
+				void deliverNotification(item.event, item.type, () => delivered.get(key) === delivery).finally(() => {
 					if (!requestKind && delivered.get(key) === delivery) delivered.delete(key)
 				})
 			}

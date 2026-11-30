@@ -29,6 +29,7 @@ async function main() {
       config.telegram.userId,
       repo,
       pairingService,
+      config.telegram.sessionChannelId,
     );
   }
 

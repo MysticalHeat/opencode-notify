@@ -7,6 +7,16 @@ Relay. The protocol specifies message contracts exchanged between the OpenCode
 client plugin and the relay server over a persistent transport (e.g.,
 WebSocket).
 
+## Session notices over HTTPS
+
+`POST /v1/session-notices` takes the paired client token in the
+`Authorization: Bearer …` header and a JSON body with `eventId`, `sessionId`,
+`outcome` (`succeeded`, `failed`, or `goal_succeeded`), and an optional `title`.
+Use a stable `eventId` across repeats. The relay deduplicates it per paired
+client in SQLite and returns `204` for an accepted or already claimed event.
+The destination is configured on the relay, independently of the bot's
+interactive requests over WebSocket.
+
 ## Message Direction
 
 Messages are discriminated by origin:

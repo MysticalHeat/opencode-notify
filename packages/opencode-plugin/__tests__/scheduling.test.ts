@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { createNotifyPlugin } from "../src/notify.js"
 import { RelayBridge } from "../src/relay-bridge.js"
 import { loadConfig, type FsAbstraction } from "../src/config.js"
+import { normalizeV2Event } from "../src/v2.js"
 import type { PluginInput } from "@opencode-ai/plugin"
 
 vi.mock("../src/backend.js", () => ({
@@ -86,6 +87,51 @@ describe("unified scheduling", () => {
 		expect(sendDesktopNotification).toHaveBeenCalledTimes(1)
 		await vi.advanceTimersByTimeAsync(1)
 		expect(sendDesktopNotification).toHaveBeenCalledTimes(2)
+		await plugin.dispose?.()
+	})
+	it("publishes V2 lifecycle notices only for eligible executions in this location", async () => {
+		const publishSessionNotice = vi.fn().mockResolvedValue(undefined)
+		const plugin = await createNotifyPlugin(undefined, {
+			publishSessionNotice,
+			presence: { isActive: id => id === "focused" },
+		})({
+			directory: "/project",
+			client: { session: { get: async ({ path }: { path: { id: string } }) => ({
+				title: "Example",
+				location: { directory: path.id === "other" ? "/another-project" : "/project" },
+				parentID: path.id === "child" ? "parent" : undefined,
+			}) } },
+		} as unknown as PluginInput)
+		const emit = async (type: string, sessionID: string, id = sessionID) => plugin.event!({
+			event: normalizeV2Event({ type: `session.execution.${type}`, id, data: { sessionID } }),
+		} as never)
+		for (const id of ["success", "focused", "busy", "other", "child"]) await emit("succeeded", id)
+		await emit("started", "busy")
+		await vi.advanceTimersByTimeAsync(6999)
+		expect(publishSessionNotice).not.toHaveBeenCalled()
+
+		await emit("failed", "failure", "failure-event")
+		await emit("failed", "failure", "failure-event")
+		await vi.advanceTimersByTimeAsync(0)
+		expect(publishSessionNotice).toHaveBeenCalledExactlyOnceWith({
+			eventId: "failure-event", sessionId: "failure", outcome: "failed", title: "Example",
+		})
+		await vi.advanceTimersByTimeAsync(1)
+		expect(publishSessionNotice).toHaveBeenCalledTimes(2)
+		expect(publishSessionNotice).toHaveBeenLastCalledWith({
+			eventId: "success", sessionId: "success", outcome: "succeeded", title: "Example",
+		})
+		await plugin.event!({ event: normalizeV2Event({
+			type: "notify.goal.succeeded", id: "goal:done", data: { sessionID: "s" },
+		}) } as never)
+		await plugin.event!({ event: normalizeV2Event({
+			type: "notify.goal.succeeded", id: "goal:focused", data: { sessionID: "focused" },
+		}) } as never)
+		await vi.advanceTimersByTimeAsync(7000)
+		expect(publishSessionNotice).toHaveBeenCalledTimes(3)
+		expect(publishSessionNotice).toHaveBeenLastCalledWith({
+			eventId: "goal:done", sessionId: "s", outcome: "goal_succeeded", title: "Example",
+		})
 		await plugin.dispose?.()
 	})
 	it("keeps rich request data across sparse repeats and cancels hook aliases", async () => {

@@ -3,6 +3,7 @@ import type { PluginInput } from "@opencode-ai/plugin"
 import type { OpenCodeClient } from "@opencode/client"
 import { createOpenCodeNotifyPlugin } from "./runtime.js"
 import { discoverOwnFormApi } from "./v2-service.js"
+import { trackV2Goals } from "./v2-goal.js"
 import { PresenceBroker } from "./presence.js"
 import { presenceRpc } from "./presence-rpc.js"
 import { randomBytes } from "node:crypto"
@@ -19,7 +20,7 @@ function fieldForRelay(form: { fields: readonly { key: string; type: string; hid
 	return field
 }
 
-export function normalizeV2Event(event: { type: string; data: unknown }, canReplyToForms = false): { type: string; properties: unknown } | undefined {
+export function normalizeV2Event(event: { id?: string; type: string; data: unknown }, canReplyToForms = false): { type: string; properties: unknown } | undefined {
 	const data = event.data as Record<string, unknown>
 	if (!data || typeof data !== "object") return
 	if (event.type === "form.created") {
@@ -34,7 +35,12 @@ export function normalizeV2Event(event: { type: string; data: unknown }, canRepl
 	}
 	if (event.type === "form.replied" || event.type === "form.cancelled") return { type: "question.replied", properties: data }
 	if (event.type === "permission.asked") return { type: "permission.v2.asked", properties: data }
-	if (event.type === "session.execution.failed") return { type: "session.error", properties: data }
+	if (event.type === "session.execution.succeeded" || event.type === "session.execution.failed" || event.type === "notify.goal.succeeded") {
+		return {
+			type: event.type === "session.execution.failed" ? "session.error" : "session.idle",
+			properties: { ...data, sessionNoticeId: event.id, goalCompleted: event.type === "notify.goal.succeeded" },
+		}
+	}
 	if (event.type === "session.execution.started") return { type: "session.status", properties: { ...data, status: { type: "busy" } } }
 	return { type: event.type, properties: data }
 }
@@ -88,11 +94,14 @@ export const v2Plugin = {
 			hooks = await createOpenCodeNotifyPlugin(presence ? { presence: { isActive: sessionID => presence.status(sessionID) === "focused" } } : {})(v2Input(ctx, resolveFormApi))
 		} catch (error) { await broker?.close(); throw error }
 		const controller = new AbortController()
+		const trackGoal = trackV2Goals(ctx, controller.signal)
 		void (async () => {
 			try {
 				for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
 					const canReply = event.type === "form.created" && Boolean(await resolveFormApi())
-					const normalized = normalizeV2Event(event, canReply)
+					const filtered = await trackGoal(event)
+					if (controller.signal.aborted) return
+					const normalized = filtered && normalizeV2Event(filtered, canReply)
 					if (normalized) await hooks.event?.({ event: normalized as never })
 				}
 			} catch (error) {

@@ -1,5 +1,8 @@
 import Fastify from "fastify";
+import { createHash } from "node:crypto";
 import fastifyWebsocket from "@fastify/websocket";
+import { GrammyError } from "grammy";
+import { SESSION_NOTICE_PATH, sessionNoticeSchema } from "@repo/protocol";
 import type Database from "better-sqlite3";
 import type { Repository } from "./db/repository.js";
 import type { PairingService } from "./pairing/service.js";
@@ -86,6 +89,33 @@ export async function createApp(options: AppOptions): Promise<ReturnType<typeof 
     pairingAttempts.set(address, recent);
     return pairingService.generatePairingCode();
   });
+
+  const postSessionNotice = botAdapter?.postSessionNotice;
+  if (postSessionNotice) {
+    app.post(SESSION_NOTICE_PATH, { bodyLimit: 4096 }, async (request, reply) => {
+      const token = /^Bearer (\S{1,256})$/i.exec(request.headers.authorization ?? "")?.[1];
+      const client = token && repo.findClientByTokenHash(createHash("sha256").update(token).digest("hex"));
+      if (!client) return reply.code(401).send();
+
+      const parsed = sessionNoticeSchema.safeParse(request.body);
+      if (!parsed.success) return reply.code(400).send();
+      const notice = parsed.data;
+      if (repo.claimTelegramSessionNotice(client.id, notice.eventId)) {
+        try {
+          await postSessionNotice(notice);
+        } catch (error) {
+          // Only a definite rejection is safe to retry: Telegram may have
+          // accepted the message before a transport or server error.
+          if (error instanceof GrammyError && error.error_code >= 400 && error.error_code < 500) {
+            repo.releaseTelegramSessionNotice(client.id, notice.eventId);
+          }
+          request.log.warn({ eventId: notice.eventId }, "Telegram session notice delivery failed");
+          return reply.code(502).send();
+        }
+      }
+      return reply.code(204).send();
+    });
+  }
 
   // WebSocket endpoint
   app.register(async function wsScope(fastify) {

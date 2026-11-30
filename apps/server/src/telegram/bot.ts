@@ -1,4 +1,5 @@
 import { Bot, type Context } from "grammy";
+import type { SessionNotice } from "@repo/protocol";
 import type { InlineKeyboardMarkup } from "grammy/types";
 import type { PairingService } from "../pairing/service.js";
 import type { Repository, RequestRow } from "../db/repository.js";
@@ -185,6 +186,7 @@ export interface BotAdapter {
   /** Post a pending request to the bot as a Telegram message. */
   postRequest(requestRow: RequestRow): Promise<{ messageId: number } | undefined>;
   cancelRequest(requestId: string): Promise<void>;
+  postSessionNotice?: (notice: SessionNotice) => Promise<void>;
 }
 
 export function createBotAdapter(
@@ -192,6 +194,7 @@ export function createBotAdapter(
   authorizedUserId: number,
   repo: Repository,
   pairingService: PairingService,
+  sessionChannelId?: number,
 ): BotAdapter {
   const bot = new Bot(botToken);
   const notices = createNoticeService(repo, bot.api, authorizedUserId);
@@ -454,6 +457,13 @@ export function createBotAdapter(
 
     postRequest: notices.postRequest,
     cancelRequest: notices.cancelRequest,
+    postSessionNotice: sessionChannelId === undefined ? undefined : async (notice) => {
+      const headings = { succeeded: "✅ Finished", failed: "❌ Failed", goal_succeeded: "🎯 Цель достигнута" };
+      const session = notice.title ?? notice.sessionId;
+      await bot.api.sendMessage(sessionChannelId, `${headings[notice.outcome]}\nSession: ${session}`, {
+        link_preview_options: { is_disabled: true },
+      });
+    },
   };
 }
 

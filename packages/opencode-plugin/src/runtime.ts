@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import type { Plugin, PluginInput } from "@opencode-ai/plugin"
+import { SESSION_NOTICE_PATH, type SessionNotice } from "@repo/protocol"
 import { ensureConfigMode, loadConfig, writeConfig, type OpenCodeNotifyConfig } from "./config.js"
 import { createNotifyPlugin } from "./notify.js"
 import { RelayBridge } from "./relay-bridge.js"
@@ -69,6 +70,7 @@ return async (input: PluginInput) => {
 	const relay = config.relay
 	if (!relay?.enabled || !relay.url) return withPresence(await createNotifyPlugin(config.desktop, presenceDeps)(input))
 	const relayUrl = relay.url
+	let clientToken = relay.clientToken
 
 	let clientId = relay.clientId ?? randomUUID()
 	let pairing: PairingCode | undefined
@@ -119,6 +121,7 @@ return async (input: PluginInput) => {
 
 	const persist = async (token: string | undefined, issuedClientId: string) => {
 		if (token) {
+			clientToken = token
 			paired = true
 			clearPairingTimers()
 		}
@@ -171,8 +174,27 @@ return async (input: PluginInput) => {
 
 	bridge.start()
 	schedulePairingReminders()
+	const publishSessionNotice = async (notice: SessionNotice) => {
+		if (disposed || !clientToken) return
+		try {
+			const url = new URL(SESSION_NOTICE_PATH, relayUrl)
+			if (url.protocol === "wss:") url.protocol = "https:"
+			const response = await fetch(url, {
+				method: "POST",
+				headers: { authorization: `Bearer ${clientToken}`, "content-type": "application/json" },
+				body: JSON.stringify(notice),
+				redirect: "error",
+				signal: AbortSignal.timeout(10_000),
+			})
+			if (!response.ok && response.status !== 404) {
+				console.warn(`OpenCode Notify session notice rejected by relay: HTTP ${response.status}`)
+			}
+		} catch {
+			console.warn("OpenCode Notify could not reach relay for a session notice")
+		}
+	}
 	let hooks: Awaited<ReturnType<Plugin>>
-	try { hooks = await createNotifyPlugin(config.desktop, { ...presenceDeps, relayBridge: bridge })(input) }
+	try { hooks = await createNotifyPlugin(config.desktop, { ...presenceDeps, relayBridge: bridge, publishSessionNotice })(input) }
 	catch (error) { disposed = true; clearPairingTimers(); bridge.stop(); throw error }
 	return withPresence({
 		...hooks,

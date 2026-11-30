@@ -212,7 +212,16 @@ The Telegram token does not enter GitHub Actions. Store it only on the VPS in
 ```dotenv
 TELEGRAM_BOT_TOKEN=replace-with-a-rotated-token
 TELEGRAM_USER_ID=340311718
+# Optional; use the channel's negative Bot API chat ID.
+TELEGRAM_SESSION_CHANNEL_ID=-1001234567890
 ```
+
+`TELEGRAM_SESSION_CHANNEL_ID` enables OpenCode V2 execution completion and
+failure notices. Grant the bot posting rights in that channel before enabling
+it. A `/goal` completion is published when the built-in goal reports `complete`;
+intermediate successes are suppressed. Questions and permission requests still
+go to `TELEGRAM_USER_ID`. Deploy the relay before installing the updated plugin;
+a relay without the channel configuration handles interactive requests as before.
 
 The deploy user must be allowed to run Docker and write only
 `/opt/opencode-notify`. Docker daemon access is effectively root-equivalent, so

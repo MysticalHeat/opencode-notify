@@ -3,7 +3,7 @@ const SECRET_PLACEHOLDER = "[REDACTED]" as const;
 export interface ServerConfig {
   server: { host: string; port: number };
   database: { path: string };
-  telegram: { botToken: string; userId: number };
+  telegram: { botToken: string; userId: number; sessionChannelId?: number };
   webhook?: { host: string; port: number; secretToken?: string };
   publicBaseUrl: string;
 }
@@ -13,6 +13,7 @@ class Config implements ServerConfig {
   readonly database: { path: string };
   readonly #botToken: string;
   readonly #userId: number;
+  readonly #sessionChannelId?: number;
   readonly webhook?: { host: string; port: number; secretToken?: string };
   readonly publicBaseUrl: string;
 
@@ -26,6 +27,13 @@ class Config implements ServerConfig {
     };
     this.#botToken = required(env, "TELEGRAM_BOT_TOKEN");
     this.#userId = requiredInt(env, "TELEGRAM_USER_ID");
+    if (env.TELEGRAM_SESSION_CHANNEL_ID?.trim()) {
+      const channelId = requiredInt(env, "TELEGRAM_SESSION_CHANNEL_ID");
+      if (!Number.isSafeInteger(channelId) || channelId >= -1_000_000_000_000) {
+        throw new Error("TELEGRAM_SESSION_CHANNEL_ID must be a negative Bot API channel ID");
+      }
+      this.#sessionChannelId = channelId;
+    }
     this.publicBaseUrl = required(env, "PUBLIC_BASE_URL");
 
     if (env.WEBHOOK_HOST && env.WEBHOOK_PORT) {
@@ -37,8 +45,8 @@ class Config implements ServerConfig {
     }
   }
 
-  get telegram(): { botToken: string; userId: number } {
-    return { botToken: this.#botToken, userId: this.#userId };
+  get telegram(): ServerConfig["telegram"] {
+    return { botToken: this.#botToken, userId: this.#userId, sessionChannelId: this.#sessionChannelId };
   }
 
   toJSON(): unknown {

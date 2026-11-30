@@ -1,5 +1,6 @@
 import type { PluginInput } from "@opencode-ai/plugin"
 import type { Event } from "@opencode-ai/sdk"
+import type { SessionNotice } from "@repo/protocol"
 import type { IRelayBridge } from "./relay-bridge.js"
 
 export type NotifyEventType =
@@ -85,11 +86,12 @@ export interface NotifyDeps {
 	env?: EnvironmentVariables
 	terminal?: TerminalDetectDeps
 	relayBridge?: IRelayBridge
+	publishSessionNotice?: (notice: SessionNotice) => Promise<void>
 	/** Return true only for confirmed active presence; false/undefined means absent or unknown. */
 	presence?: { isActive(sessionId: string): boolean | undefined }
 }
 
 export type EventLike = Event & { type?: string; properties?: unknown }
-export type SessionMetadata = { title?: string; parentID?: string; parentTitle?: string }
+export type SessionMetadata = { title?: string; parentID?: string; parentTitle?: string; directory?: string }
 
 export type OpencodeClient = PluginInput["client"]

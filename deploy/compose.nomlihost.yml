@@ -14,6 +14,7 @@ services:
       DATABASE_PATH: "/data/opencode-notify.db"
       TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:?set Telegram bot token}"
       TELEGRAM_USER_ID: "${TELEGRAM_USER_ID:?set Telegram user ID}"
+      TELEGRAM_SESSION_CHANNEL_ID: "${TELEGRAM_SESSION_CHANNEL_ID:-}"
       LOGGING_LEVEL: "info"
     volumes:
       - relay-data:/data

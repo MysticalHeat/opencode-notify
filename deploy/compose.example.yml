@@ -18,6 +18,7 @@ services:
       DATABASE_PATH: "/data/opencode-notify.db"
       TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:-}"
       TELEGRAM_USER_ID: "${TELEGRAM_USER_ID:-}"
+      TELEGRAM_SESSION_CHANNEL_ID: "${TELEGRAM_SESSION_CHANNEL_ID:-}"
       LOGGING_LEVEL: "info"
       # Uncomment for webhook mode (see docs/operations.md):
       # WEBHOOK_HOST: "0.0.0.0"
