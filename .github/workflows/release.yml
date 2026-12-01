@@ -6,8 +6,6 @@ on:
 
 permissions:
   contents: read
-  packages: write
-  id-token: write
 
 concurrency:
   group: production-release
@@ -54,6 +52,9 @@ jobs:
     name: Publish relay image
     needs: verify
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     outputs:
       image_ref: ghcr.io/mysticalheat/opencode-notify-server@${{ steps.build.outputs.digest }}
     steps:
@@ -110,27 +111,3 @@ jobs:
 
       - name: Verify public readiness
         run: curl --fail --retry 10 --retry-connrefused --retry-delay 3 https://relay.nomli-com.ru/health/ready
-
-  publish-plugin:
-    name: Publish plugin to npmjs
-    needs: [verify, deploy-relay]
-    runs-on: ubuntu-latest
-    environment: production
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.release.tag_name }}
-
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-          registry-url: https://registry.npmjs.org
-
-      - run: npm ci
-      - run: npm run build
-
-      - name: Publish package with provenance
-        working-directory: packages/opencode-plugin
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_PUBLISH_TOKEN }}
-        run: npm publish --provenance

@@ -6,7 +6,7 @@ Cross-platform desktop and Telegram notification plugin for OpenCode.
 
 | Package | Scope | Description |
 |---------|-------|-------------|
-| [`@nomli/opencode-notify`](./packages/opencode-plugin) | Public | OpenCode plugin — installable from GitHub Packages |
+| [`@nomli/opencode-notify`](./packages/opencode-plugin) | Local | OpenCode plugin — built from the repository |
 | `@repo/core` | Private | Shared notification logic (request state, dedupe) |
 | `@repo/protocol` | Private | Wire protocol schemas and parsers (v1) |
 | `@repo/server` | Private | Relay server (Fastify + WebSocket + Telegram bot) |
@@ -14,11 +14,12 @@ Cross-platform desktop and Telegram notification plugin for OpenCode.
 ## Quick start
 
 ```bash
-opencode plugin @nomli/opencode-notify@0.1.3 --global
+npm ci
+npm run build
 ```
 
-See [docs/operations.md](./docs/operations.md) for release, deployment, and
-automatic update procedures.
+See the [operations guide](./docs/operations.md#install-the-plugin-from-source)
+to load the local plugin in OpenCode and deploy the relay.
 
 ## Development
 

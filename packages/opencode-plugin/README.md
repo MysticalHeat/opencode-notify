@@ -4,11 +4,8 @@ OpenCode plugin for cross-platform desktop notifications.
 
 ## Install
 
-```bash
-npm install @nomli/opencode-notify
-```
-
-Requires `@opencode-ai/plugin` and `@opencode-ai/sdk` as peer dependencies (provided by OpenCode runtime).
+Build the plugin from the repository and register its local package directory
+in OpenCode. See the [installation guide](../../docs/operations.md#install-the-plugin-from-source).
 
 Repository: [MysticalHeat/opencode-notify](https://github.com/MysticalHeat/opencode-notify)
 
@@ -71,8 +68,7 @@ only when the specific session is confirmed active, `false` when known
 inactive, or `undefined` when unknown. For example, a `PresenceBroker` can be
 adapted with `isActive: id => broker.status(id) === "focused"`.
 
-For the V2 companion TUI plugin, add the package (or the absolute path to a
-local build directory containing `package.json` and `dist/tui.js`) to `plugins`
-in `~/.config/opencode/cli.json`. Local session focus requires a supported
-local transport and terminal focus reporting. Request matching depends on
-session and request IDs (or a shared tool call ID).
+On OpenCode V2, the local package entry in `opencode.json(c)` also loads its TUI
+component. Local session focus requires a supported local transport and
+terminal focus reporting. Request matching depends on session and request IDs
+(or a shared tool call ID).
