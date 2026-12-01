@@ -26,6 +26,7 @@
     "vitest": "^4.1.11"
   },
   "overrides": {
+    "cross-spawn": "7.1.2",
     "@opencode-ai/plugin": {
       "effect": "4.1.7",
       "zod": "4.6.7"
