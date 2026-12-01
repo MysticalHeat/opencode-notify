@@ -428,6 +428,7 @@ export function createBotAdapter(
     },
 
     async stop() {
+      notices.stop();
       if (bot.isRunning()) await bot.stop();
     },
 

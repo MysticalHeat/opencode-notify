@@ -1,5 +1,12 @@
 # @nomli/opencode-notify
 
+## 0.2.1
+
+### Patch Changes
+
+- d93e030: Wait three seconds before sending a Telegram request from the relay, suppressing notifications for questions and permissions that OpenCode resolves during that interval.
+- 3b1bbfa: Add native Ubuntu notification buttons to acknowledge results or snooze them for one hour. Unanswered questions and permission prompts can also be snoozed from the desktop banner.
+
 ## 0.2.0
 
 ### Minor Changes
