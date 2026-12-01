@@ -47,7 +47,9 @@ describe("Telegram notices", () => {
     send("request_upsert", payload);
     await vi.waitFor(() => expect(repo.findTelegramNotice(repo.findRequest("request", clientId, "session")!.id)).toBe(42));
     send("request_cancel", { clientId, sessionId: "session", requestId: "request" });
-    await vi.waitFor(() => expect(api.editMessageText).toHaveBeenCalledWith(123, 42, expect.stringContaining("cancelled")));
+    await vi.waitFor(() => expect(api.editMessageText).toHaveBeenCalledWith(
+      123, 42, expect.stringContaining("handled or cancelled"), { reply_markup: { inline_keyboard: [] } },
+    ));
     send("request_upsert", payload);
     expect(api.sendMessage).toHaveBeenCalledTimes(1);
     listeners.get("close")!(undefined);
@@ -148,7 +150,7 @@ describe("Telegram notices", () => {
     await service.cancelRequest(row.id);
     finish({ message_id: 42 });
     await sending;
-    expect(api.editMessageText).toHaveBeenCalledWith(123, 42, expect.stringContaining("cancelled"));
+    expect(api.editMessageText).toHaveBeenCalledWith(123, 42, expect.stringContaining("cancelled"), { reply_markup: { inline_keyboard: [] } });
     expect(handleCallbackQuery(repo, callback, 123, 123, 123, 42).type).toBe("stale");
     await service.postRequest(upsert());
     expect(api.sendMessage).toHaveBeenCalledTimes(1);

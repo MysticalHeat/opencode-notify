@@ -6,7 +6,9 @@ import { discoverOwnFormApi } from "./v2-service.js"
 import { trackV2Goals } from "./v2-goal.js"
 import { PresenceBroker } from "./presence.js"
 import { presenceRpc } from "./presence-rpc.js"
-import { randomBytes } from "node:crypto"
+import { desktopPresence } from "./desktop-presence.js"
+import { NotificationInbox } from "./notification-inbox.js"
+import { createHash, randomBytes } from "node:crypto"
 import { isAbsolute } from "node:path"
 
 type Context = Plugin.Context
@@ -77,6 +79,8 @@ export const v2Plugin = {
 	id: "@nomli/opencode-notify",
 	async setup(ctx) {
 		const resolveFormApi = () => discoverOwnFormApi(ctx.app.version)
+		const locationKey = createHash("sha256").update(ctx.location.directory).digest("hex")
+		const inbox = new NotificationInbox(ctx.storage, `reminders/${locationKey}/`)
 		let broker: PresenceBroker | undefined
 		try {
 			const token = randomBytes(32).toString("base64url")
@@ -84,7 +88,14 @@ export const v2Plugin = {
 			if (socketPath !== undefined && !isAbsolute(socketPath)) throw new Error("Presence socket must be absolute")
 			broker = await PresenceBroker.start({ socketPath, token })
 			const path = broker.socketPath
-			await ctx.rpc.register(presenceRpc, { get: async () => ({ socketPath: path, token }) })
+			await ctx.rpc.register(presenceRpc, {
+				get: async () => ({ socketPath: path, token }),
+				notifications: async () => ({ notices: inbox.list() }),
+				act: async input => {
+					const { id, action } = input as { id: string; action: "seen" | "later" }
+					return { accepted: await inbox.act(id, action) }
+				},
+			})
 		} catch {
 			await broker?.close().catch(() => {})
 			broker = undefined
@@ -92,7 +103,13 @@ export const v2Plugin = {
 		let hooks: Awaited<ReturnType<ReturnType<typeof createOpenCodeNotifyPlugin>>>
 		try {
 			const presence = broker
-			hooks = await createOpenCodeNotifyPlugin(presence ? { presence: { isActive: sessionID => presence.status(sessionID) === "focused" } } : {})(v2Input(ctx, resolveFormApi))
+			hooks = await createOpenCodeNotifyPlugin({
+				presence: presence ? { isActive: sessionID => presence.status(sessionID) === "focused" } : undefined,
+				smartDelivery: {
+					desktopPresence: () => desktopPresence(presence?.hasLocalTui() === true),
+					inbox: presence ? inbox : undefined,
+				},
+			})(v2Input(ctx, resolveFormApi))
 		} catch (error) { await broker?.close(); throw error }
 		const controller = new AbortController()
 		const trackGoal = trackV2Goals(ctx, controller.signal)

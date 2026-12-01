@@ -107,17 +107,14 @@ export async function sendDesktopNotification(options: DesktopNotificationOption
 				"--method", "org.gtk.Notifications.AddNotification",
 				"com.opencode.CLI", randomUUID(),
 				`{"title": <${JSON.stringify(options.title)}>, "body": <${JSON.stringify(options.body)}>}`,
-			], { timeout: 5000 }, (error) => resolve(!error))
+			], { timeout: 5000 }, (error) => resolve(!error || error.killed === true))
 		})
 		if (sent) return true
 	}
-	return new Promise((resolve) => {
-		loadNodeNotifier().then((notifier) => {
-			if (!notifier) {
-				resolve(false)
-				return
-			}
-			notifier.notify(
+	try {
+		return await withTimeout(loadNodeNotifier().then(notifier => {
+			if (!notifier) return false
+			return new Promise<boolean>(resolve => notifier.notify(
 				{
 					title: options.title,
 					subtitle: options.subtitle,
@@ -128,9 +125,12 @@ export async function sendDesktopNotification(options: DesktopNotificationOption
 					appID: options.bundleId,
 				},
 				(error: unknown) => resolve(!error),
-			)
-		}).catch(() => resolve(false))
-	})
+			))
+		}), 5000, "desktop notification timed out")
+	} catch (error) {
+		// A timeout doesn't confirm failure: the OS may already have shown the banner.
+		return error instanceof TimeoutError
+	}
 }
 
 // ─── FALLBACK ────────────────────────────────────────────
@@ -141,18 +141,13 @@ export interface NotifyBackendOptions {
 	sendNodeNotify: () => Promise<boolean> | boolean
 }
 
-export async function sendNotificationWithFallback(options: NotifyBackendOptions): Promise<void> {
-	if (!options.preferCmux) {
-		void options.sendNodeNotify()
-		return
+export async function sendNotificationWithFallback(options: NotifyBackendOptions): Promise<boolean> {
+	if (options.preferCmux) {
+		try {
+			if (await options.tryCmuxNotify()) return true
+		} catch {
+			// Fall through to the desktop backend.
+		}
 	}
-
-	try {
-		const sentViaCmux = await options.tryCmuxNotify()
-		if (sentViaCmux) return
-	} catch {
-		// Fall through to node-notifier fallback
-	}
-
-	void options.sendNodeNotify()
+	return options.sendNodeNotify()
 }

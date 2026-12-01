@@ -5,7 +5,7 @@ import { renderPermissionKeyboard, renderQuestionKeyboard } from "./render.js";
 
 interface NoticeApi {
   sendMessage(chatId: number, text: string, options: { parse_mode: "HTML"; reply_markup: InlineKeyboardMarkup }): Promise<{ message_id: number }>;
-  editMessageText(chatId: number, messageId: number, text: string): Promise<unknown>;
+  editMessageText(chatId: number, messageId: number, text: string, options: { reply_markup: InlineKeyboardMarkup }): Promise<unknown>;
 }
 
 export function createNoticeService(repo: Repository, api: NoticeApi, chatId: number) {
@@ -14,7 +14,9 @@ export function createNoticeService(repo: Repository, api: NoticeApi, chatId: nu
     const messageId = repo.findTelegramNotice(id);
     if (messageId === undefined) return;
     try {
-      await api.editMessageText(chatId, messageId, "This request was cancelled.");
+      await api.editMessageText(chatId, messageId, "This request was handled or cancelled in OpenCode.", {
+        reply_markup: { inline_keyboard: [] },
+      });
     } catch {
       // The request is already non-actionable; a repeated cancellation can retry the edit.
     }

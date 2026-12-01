@@ -56,6 +56,7 @@ export class RelayClient {
 	private shutdownRequested = false
 	private seenDecisions = new Map<string, number>()
 	private pendingUpserts = new Map<string, UpsertEvent>()
+	private pendingCancels = new Map<string, { event: CancelEvent; expiresAt: number }>()
 	private pendingApplyResults: QueuedApplyResult[] = []
 	private messageListener: ((event: MessageEvent) => void) | null = null
 	private closeListener: ((event: CloseEvent) => void) | null = null
@@ -106,24 +107,26 @@ export class RelayClient {
 			this.ws = null
 		}
 		this.pendingApplyResults = []
+		this.pendingUpserts.clear()
+		this.pendingCancels.clear()
 	}
 
 	sendUpsert(event: UpsertEvent): void {
-		if (this.status !== "paired") {
-			this.pendingUpserts.set(event.requestId, event)
-			return
-		}
-		const msg = buildUpsertMessage(event, this.genMessageId(), this.clientId)
-		this.sendJson(msg)
+		const key = JSON.stringify([event.sessionId, event.requestId])
+		if (this.pendingCancels.has(key)) return
+		if (this.status === "paired" && this.sendJson(buildUpsertMessage(event, this.genMessageId(), this.clientId))) return
+		this.pendingUpserts.set(key, event)
 	}
 
 	sendCancel(event: CancelEvent): void {
-		if (this.status !== "paired") {
-			this.pendingUpserts.delete(event.requestId)
-			return
+		const key = JSON.stringify([event.sessionId, event.requestId])
+		if (this.pendingUpserts.delete(key)) return
+		if (this.status === "paired" && this.sendJson(buildCancelMessage(event, this.genMessageId(), this.clientId))) return
+		const now = Date.now()
+		for (const [queued, cancel] of this.pendingCancels) {
+			if (cancel.expiresAt <= now) this.pendingCancels.delete(queued)
 		}
-		const msg = buildCancelMessage(event, this.genMessageId(), this.clientId)
-		this.sendJson(msg)
+		this.pendingCancels.set(key, { event, expiresAt: now + 5 * 60_000 })
 	}
 
 	async sendApplyResult(
@@ -154,11 +157,17 @@ export class RelayClient {
 
 	flushPending(): void {
 		if (this.status !== "paired") return
-		for (const event of this.pendingUpserts.values()) {
-			const msg = buildUpsertMessage(event, this.genMessageId(), this.clientId)
-			this.sendJson(msg)
+		const now = Date.now()
+		for (const [key, cancel] of this.pendingCancels) {
+			if (cancel.expiresAt <= now || this.sendJson(buildCancelMessage(cancel.event, this.genMessageId(), this.clientId))) {
+				this.pendingCancels.delete(key)
+			}
 		}
-		this.pendingUpserts.clear()
+		for (const [key, event] of this.pendingUpserts) {
+			if (Date.parse(event.expiresAt) <= now || this.sendJson(buildUpsertMessage(event, this.genMessageId(), this.clientId))) {
+				this.pendingUpserts.delete(key)
+			}
+		}
 		this.flushPendingApplyResults()
 	}
 
@@ -415,12 +424,13 @@ export class RelayClient {
 		return Math.round(capped + jitter)
 	}
 
-	private sendJson(obj: unknown): void {
-		if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return
+	private sendJson(obj: unknown): boolean {
+		if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false
 		try {
 			this.ws.send(JSON.stringify(obj))
+			return true
 		} catch {
-			/* send failure is non-blocking */
+			return false
 		}
 	}
 

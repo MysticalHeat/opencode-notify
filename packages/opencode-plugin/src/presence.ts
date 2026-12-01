@@ -93,7 +93,7 @@ export function discoverPresence(key: string): string | undefined {
 	} catch { return }
 }
 
-export async function registerPresence(broker: PresenceBroker, serverUrl: URL, directory: string): Promise<{ isActive(sessionId: string): boolean; close(): Promise<void> } | undefined> {
+export async function registerPresence(broker: PresenceBroker, serverUrl: URL, directory: string): Promise<{ isActive(sessionId: string): boolean; hasLocalTui(): boolean; close(): Promise<void> } | undefined> {
 	const identity = serverPresenceKey(serverUrl, directory)
 	if (!identity || !process.getuid) return
 	const dir = registryDirectory()
@@ -108,6 +108,7 @@ export async function registerPresence(broker: PresenceBroker, serverUrl: URL, d
 	let closed = false
 	return {
 		isActive(sessionId) { return !closed && identity.valid() && discoverPresence(identity.key) === broker.socketPath && broker.status(sessionId) === "focused" },
+		hasLocalTui() { return !closed && identity.valid() && discoverPresence(identity.key) === broker.socketPath && broker.hasLocalTui() },
 		async close() { if (closed) return; closed = true; await rm(record, { force: true }) },
 	}
 }
@@ -193,6 +194,10 @@ export class PresenceBroker {
 			if (snapshot.focus === "focused" && snapshot.sessionId === sessionId) return "focused"
 		}
 		return known && !unknown ? "not-focused" : "unknown"
+	}
+
+	hasLocalTui(): boolean {
+		return !this.closed && [...this.clients.values()].some(({ snapshot, updated }) => snapshot && Date.now() - updated < this.ttlMs)
 	}
 
 	async close(): Promise<void> {

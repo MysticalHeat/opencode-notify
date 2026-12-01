@@ -11,6 +11,31 @@ export const presenceRpc = {
 				additionalProperties: false,
 			},
 		},
+		notifications: {
+			input: { type: "object", properties: {}, additionalProperties: false },
+			output: {
+				type: "object",
+				properties: { notices: { type: "array", items: {
+					type: "object",
+					properties: { id: { type: "string" }, title: { type: "string" }, description: { type: "string" }, request: { type: "boolean" }, dueAt: { type: "number" } },
+					required: ["id", "title", "description", "request"],
+				} } },
+				required: ["notices"],
+			},
+		},
+		act: {
+			input: {
+				type: "object",
+				properties: { id: { type: "string" }, action: { enum: ["seen", "later"] } },
+				required: ["id", "action"],
+				additionalProperties: false,
+			},
+			output: {
+				type: "object",
+				properties: { accepted: { type: "boolean" } },
+				required: ["accepted"],
+			},
+		},
 	},
 	events: {},
 } as const

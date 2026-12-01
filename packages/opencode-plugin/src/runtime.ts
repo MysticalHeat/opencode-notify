@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto"
 import type { Plugin, PluginInput } from "@opencode-ai/plugin"
-import { SESSION_NOTICE_PATH, type SessionNotice } from "@repo/protocol"
+import { SESSION_NOTICE_PATH } from "@repo/protocol"
 import { ensureConfigMode, loadConfig, writeConfig, type OpenCodeNotifyConfig } from "./config.js"
 import { createNotifyPlugin } from "./notify.js"
 import { RelayBridge } from "./relay-bridge.js"
@@ -8,6 +8,7 @@ import type { OpencodeClient } from "./opencode-client.js"
 import type { NotifyDeps } from "./types.js"
 import { PresenceBroker, registerPresence } from "./presence.js"
 import { v2Plugin } from "./v2.js"
+import { desktopPresence } from "./desktop-presence.js"
 
 interface PairingCode {
 	code: string
@@ -41,7 +42,7 @@ async function requestPairingCode(relayUrl: string): Promise<PairingCode> {
 }
 
 /** Create a runtime with an optional externally maintained session-presence source. */
-export function createOpenCodeNotifyPlugin(deps: Pick<NotifyDeps, "presence"> = {}): Plugin {
+export function createOpenCodeNotifyPlugin(deps: Pick<NotifyDeps, "presence" | "smartDelivery"> = {}): Plugin {
 return async (input: PluginInput) => {
 	const config = await loadConfig()
 	await ensureConfigMode()
@@ -57,7 +58,10 @@ return async (input: PluginInput) => {
 			broker = undefined
 		}
 	}
-	const presenceDeps = { ...deps, presence: deps.presence ?? registration }
+	const presence = deps.presence ?? registration
+	const presenceDeps = { presence, smartDelivery: deps.smartDelivery ?? {
+		desktopPresence: () => desktopPresence(presence?.hasLocalTui?.() === true),
+	} }
 	const closePresence = async () => {
 		try { await registration?.close() } catch { /* best effort */ }
 		try { await broker?.close() } catch { /* best effort */ }
@@ -174,8 +178,8 @@ return async (input: PluginInput) => {
 
 	bridge.start()
 	schedulePairingReminders()
-	const publishSessionNotice = async (notice: SessionNotice) => {
-		if (disposed || !clientToken) return
+	const publishSessionNotice: NotifyDeps["publishSessionNotice"] = async (notice) => {
+		if (disposed || !clientToken) return "unavailable"
 		try {
 			const url = new URL(SESSION_NOTICE_PATH, relayUrl)
 			if (url.protocol === "wss:") url.protocol = "https:"
@@ -189,6 +193,7 @@ return async (input: PluginInput) => {
 			if (!response.ok && response.status !== 404) {
 				console.warn(`OpenCode Notify session notice rejected by relay: HTTP ${response.status}`)
 			}
+			if ([400, 401, 404].includes(response.status)) return "unavailable"
 		} catch {
 			console.warn("OpenCode Notify could not reach relay for a session notice")
 		}

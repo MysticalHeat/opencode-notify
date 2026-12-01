@@ -6,6 +6,7 @@ import type { TuiPlugin } from "@opencode-ai/plugin/tui"
 import type { Plugin as V2TuiPlugin } from "@opencode/plugin/tui"
 import { discoverPresence, tuiPresenceKey, type PresenceFocus, type PresenceSnapshot } from "./presence.js"
 import { presenceRpc } from "./presence-rpc.js"
+import type { InboxNotice } from "./notification-inbox.js"
 
 export interface PresenceTuiApi {
 	route: { readonly current: { name: string; params?: Record<string, unknown> } }
@@ -130,11 +131,54 @@ const v2Tui = {
 		let stop: (() => void) | undefined
 		let current = ""
 		let checking = false
+		const location = () => context.location ?? context.data.location.default()
+		const request = () => ({ location: location(), signal: AbortSignal.timeout(3000) })
+		context.keymap?.layer(() => ({
+			mode: "global",
+			commands: [{
+				id: "nomli.notify.notifications",
+				title: "OpenCode Notify: Notifications",
+				palette: true,
+				slash: { name: "notifications" },
+				run: async () => {
+					try {
+						const rpc = context.client.rpc(presenceRpc)
+						const { notices } = await rpc.notifications({}, request()) as { notices: InboxNotice[] }
+						if (notices.length === 0) {
+							context.ui.toast.show({ message: "No notifications" })
+							return
+						}
+						const id = await context.ui.dialog.select({
+							title: "Notifications",
+							options: notices.map(notice => ({
+								title: notice.title,
+								value: notice.id,
+								description: notice.dueAt ? `${notice.description} · Reminder: ${new Date(notice.dueAt).toLocaleTimeString()}` : notice.description,
+							})),
+						})
+						const notice = notices.find(item => item.id === id)
+						if (!notice || controller.signal.aborted) return
+						const options: Array<{ title: string; value: "seen" | "later" }> = []
+						if (!notice.request) options.push({ title: "Увидел", value: "seen" })
+						if (!notice.dueAt) options.push({ title: "Напомнить через час", value: "later" })
+						if (options.length === 0) return
+						const action = await context.ui.dialog.select({ title: notice.title, options })
+						if (!action || controller.signal.aborted) return
+						const { accepted } = await rpc.act({ id, action }, request()) as { accepted: boolean }
+						context.ui.toast.show({ message: accepted
+							? (action === "later" ? "Напомню через час" : "Уведомление закрыто")
+							: "Уведомление уже обработано" })
+					} catch {
+						context.ui.toast.show({ message: "OpenCode Notify: notifications are unavailable", variant: "warning" })
+					}
+				},
+			}],
+		}))
 		const refresh = async () => {
 			if (checking || controller.signal.aborted) return
 			checking = true
 			try {
-				const response = await context.client.rpc(presenceRpc).get({}, { location: context.location ?? context.data.location.default(), signal: AbortSignal.timeout(3000) }) as { socketPath?: unknown; token?: unknown }
+				const response = await context.client.rpc(presenceRpc).get({}, request()) as { socketPath?: unknown; token?: unknown }
 				if (controller.signal.aborted) return
 				if (typeof response.socketPath !== "string" || !response.socketPath.startsWith("/") || typeof response.token !== "string" || !response.token) throw new Error("Invalid presence endpoint")
 				if (typeof context.options.socketPath === "string" && context.options.socketPath !== response.socketPath) throw new Error("Presence socket mismatch")

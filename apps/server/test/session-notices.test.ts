@@ -75,4 +75,14 @@ describe("session notices", () => {
     expect((await post(another)).statusCode).toBe(204);
     expect(send).toHaveBeenCalledTimes(3);
   });
+
+  it("labels a reminder and deduplicates it independently of the original", async () => {
+    const send = vi.spyOn(Api.prototype, "sendMessage").mockResolvedValue({} as never);
+    expect((await post()).statusCode).toBe(204);
+    const reminder = { ...notice, eventId: "reminder-1", reminder: true };
+    expect((await post(reminder)).statusCode).toBe(204);
+    expect((await post(reminder)).statusCode).toBe(204);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenLastCalledWith(channelId, "Reminder: ✅ Finished\nSession: Example <title>", expect.any(Object));
+  });
 });
