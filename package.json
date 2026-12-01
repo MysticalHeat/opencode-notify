@@ -26,6 +26,7 @@
   },
   "overrides": {
     "cross-spawn": "7.1.2",
+    "tar": "8.0.4",
     "@opencode-ai/plugin": {
       "effect": "4.1.7",
       "zod": "4.6.7"
