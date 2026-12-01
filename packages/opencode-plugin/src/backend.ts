@@ -3,6 +3,7 @@ declare const Bun: { which: (cmd: string) => string | null; spawn: (cmd: string[
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { TimeoutError, withTimeout } from "./timeout.js"
+import { sendLinuxNotificationWithActions } from "./linux-notification-actions.js"
 import type {
 	CmuxNotificationPayload,
 	DesktopNotificationOptions,
@@ -98,6 +99,8 @@ async function isGnomeDesktop(): Promise<boolean> {
 }
 
 export async function sendDesktopNotification(options: DesktopNotificationOptions): Promise<boolean> {
+	if (await sendLinuxNotificationWithActions(options)) return true
+	if (options.actions?.signal.aborted) return true
 	if (await isGnomeDesktop()) {
 		// GTK notifications survive the sending process exiting, unlike FDO app sources.
 		const sent = await new Promise<boolean>((resolve) => {

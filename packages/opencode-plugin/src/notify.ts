@@ -350,8 +350,9 @@ export function createNotifyPlugin(
 			try { return await smart?.desktopPresence() ?? "unknown" } catch { return "unknown" }
 		}
 
-		function showDesktop(info: CompletionReminder, { reminder = false, actions = false } = {}) {
+		function showDesktop(info: CompletionReminder, { reminder = false, inboxId }: { reminder?: boolean; inboxId?: string } = {}) {
 			const title = reminder ? `Reminder: ${info.title}` : info.title
+			const actions = inboxId ? inbox?.desktopActions(inboxId) : undefined
 			const body = actions ? `${info.message}\n\nOpenCode: /notifications` : info.message
 			return sendNotificationWithFallback({
 				preferCmux: canUseCmuxNotification(env, deps?.resolveExecutable),
@@ -368,6 +369,7 @@ export function createNotifyPlugin(
 						sound: info.sound,
 						activate: isDarwin(terminalDeps.platform) && Boolean(terminalInfo.bundleId),
 						bundleId: isDarwin(terminalDeps.platform) ? terminalInfo.bundleId : undefined,
+						...(actions && { actions }),
 					}),
 			})
 		}
@@ -377,7 +379,7 @@ export function createNotifyPlugin(
 			return deps.publishSessionNotice(notice).then(result => result !== "unavailable")
 		}
 
-		async function routeCompletion(info: CompletionReminder, valid: () => boolean, options: { reminder?: boolean; actions?: boolean } = {}) {
+		async function routeCompletion(info: CompletionReminder, valid: () => boolean, options: { reminder?: boolean; inboxId?: string } = {}) {
 			const state = await desktopState()
 			const current = () => !disposed && valid()
 			if (!current()) return
@@ -420,7 +422,7 @@ export function createNotifyPlugin(
 			const description = [info.context, info.message].filter(Boolean).join(" · ")
 			const completion = { ...info, notice }
 			const inboxId = inbox?.add(info.title, description, false, () => {}, id => remindCompletion(completion, id), completion)
-			await routeCompletion(completion, () => valid() && (!inboxId || inbox?.isReady(inboxId) === true), { actions: Boolean(inboxId) })
+			await routeCompletion(completion, () => valid() && (!inboxId || inbox?.isReady(inboxId) === true), { inboxId })
 		}
 
 		function offerRequest(item: Schedule): boolean {
@@ -469,7 +471,7 @@ export function createNotifyPlugin(
 				if (valid() && !sendToRelay() && !id) finishRequest(key, item)
 			}, Math.max(0, item.started + delays.activeMaxMs - Date.now()))
 			if (!quiet() && (away || !active(item.sessionID))) {
-				const sent = await showDesktop(info, { actions: Boolean(id) })
+				const sent = await showDesktop(info, { inboxId: id })
 				if (!sent && valid() && !inbox?.isSnoozed(id)) sendToRelay()
 			}
 		}

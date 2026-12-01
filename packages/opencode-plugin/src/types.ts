@@ -56,6 +56,14 @@ export interface DesktopNotificationOptions {
 	sound?: string
 	activate?: boolean
 	bundleId?: string
+	actions?: DesktopNotificationActions
+}
+
+export type DesktopNotificationAction = "seen" | "later"
+export interface DesktopNotificationActions {
+	request: boolean
+	signal: AbortSignal
+	invoke(action: DesktopNotificationAction): Promise<boolean>
 }
 
 export type ResolveExecutable = (command: string) => string | null | undefined
