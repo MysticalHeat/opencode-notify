@@ -1,6 +1,7 @@
 {
   "name": "@nomli/opencode-notify",
   "version": "0.2.0",
+  "private": true,
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -26,10 +27,6 @@
     "type": "git",
     "url": "https://github.com/MysticalHeat/opencode-notify.git",
     "directory": "packages/opencode-plugin"
-  },
-  "publishConfig": {
-    "access": "public",
-    "registry": "https://registry.npmjs.org"
   },
   "engines": {
     "node": ">=22.0.0"

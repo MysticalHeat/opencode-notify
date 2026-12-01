@@ -39,9 +39,7 @@ This policy covers:
 - Dependencies are pinned in `package-lock.json`.
 - CI enforces lockfile integrity via `npm ci`.
 - Dependabot is configured for weekly automated updates.
-- The public npm package uses trusted publishing and `npm publish --provenance`.
-  No long-lived npm publish token is stored in GitHub.
-- The release workflow requires `id-token: write`; provenance failures are not
-  hidden and stop the release.
+- The plugin is built from source for local installation. Releases publish an
+  immutable relay image to GHCR; the production deployment uses its digest.
 - The relay Telegram token is stored only in the VPS environment file. Rotate
   it immediately if it appears in terminal output, logs, or an image layer.

@@ -1,103 +1,32 @@
 # Operations Guide — @nomli/opencode-notify
 
-## Package registry setup
+## Install the plugin from source
 
-The `@nomli/opencode-notify` package is published publicly to npmjs.org. No
-package token or registry override is required to install it.
-
-### Migrating from GitHub Packages
-
-Older installations may have this mapping in `~/.npmrc`:
-
-```
-@nomli:registry=https://npm.pkg.github.com
-```
-
-Remove it before installing from npmjs:
+Build in a checkout at the desired release tag. `npm ci` installs the
+dependencies from the lockfile; the plugin itself is a local package.
 
 ```bash
-npm config delete @nomli:registry --location=user
+npm ci
+npm run build
 ```
 
-### Verifying the setup
-
-```bash
-npm view @nomli/opencode-notify versions
-```
-
-If this command lists available versions, npm is configured correctly.
-
----
-
-## Installation
-
-### Pinned release version
-
-Install an exact published release:
-
-```bash
-opencode plugin @nomli/opencode-notify@<published-version> --global
-```
-
-Always pin to an exact version. OpenCode caches npm plugin resolutions, so a
-bare package name or `@latest` does not reliably update an existing install.
-
-### Local file development
-
-For plugin development against a local checkout, register the package path
-directly in your OpenCode plugin entries file
-(`~/.config/opencode/plugins.json` or equivalent):
+In OpenCode V2, add the absolute package directory to the existing `plugins`
+array in `~/.config/opencode/opencode.json` (or `.jsonc`). The package exports
+both the server and TUI entrypoints, so one entry is enough:
 
 ```jsonc
 {
-  "entries": [
-    {
-      "id": "@nomli/opencode-notify",
-      "name": "opencode-notify",
-      "type": "local",
-      "path": "/home/user/workspace/opencode-notify/packages/opencode-plugin/dist/index.js"
-    }
+  "plugins": [
+    "/home/user/workspace/opencode-notify/packages/opencode-plugin"
   ]
 }
 ```
 
-Alternatively, use `npm link` in development:
+### Update or roll back
 
-```bash
-cd packages/opencode-plugin
-npm link
-# In the project consuming the plugin:
-npm link @nomli/opencode-notify
-```
-
----
-
-## Update
-
-```bash
-# View available versions
-npm view @nomli/opencode-notify versions
-
-# Install a specific version and replace the configured pin
-opencode plugin @nomli/opencode-notify@0.1.0 --global --force
-```
-
-**Restart required:** OpenCode must be restarted after any plugin
-install/update/removal. The plugin subsystem reads installed packages at
-startup and does not hot-reload them while OpenCode is running.
-
----
-
-## Rollback
-
-```bash
-opencode plugin @nomli/opencode-notify@<previous-version> --global --force
-```
-
-Then restart OpenCode.
-
-If the previous version is unknown, check git history or the release page at
-`https://github.com/MysticalHeat/opencode-notify/releases`.
+Build the target version in a separate checkout and update the path in
+`plugins` to point to it. Keep the previous checkout and path for rollback.
+Use `/reload` if OpenCode has not picked up the configuration change.
 
 ---
 
@@ -149,32 +78,14 @@ flow again. A new `clientId` will be generated.
 
 ## Cache troubleshooting
 
-### npm cache issues
-
-If `npm install` fails with a 401 or E401 error for `@nomli` packages, it may
-be because npm cached an unauthenticated response.
-
-```bash
-# Clear only the GitHub Packages scope cache
-npm cache clean --force
-
-# Or surgically clear the metadata cache
-rm -rf ~/.npm/_cacache
-
-# Retry
-npm install @nomli/opencode-notify@<published-version>
-```
-
 ### Plugin load cache
 
 OpenCode may cache plugin resolution results. If a newly installed or updated
 plugin does not appear to load:
 
-1. Restart OpenCode.
-2. If the issue persists, check that the plugin entry in `plugins.json` is
-   correct.
-3. Run OpenCode with `--log-level debug` (or equivalent) to inspect plugin
-   discovery logs.
+1. Check that the `plugins` entry in `opencode.json(c)` points to the built
+   package directory and that `dist/index.js` and `dist/tui.js` exist.
+2. Use `/reload` to reload the configuration.
 
 ### WebSocket connection cache
 
@@ -192,9 +103,9 @@ state appears stale:
 ### Release pipeline
 
 A GitHub Release named `vX.Y.Z` is the production trigger. The workflow
-verifies the package version, builds an immutable GHCR image, backs up SQLite,
-deploys the relay, verifies public readiness, and only then publishes
-`@nomli/opencode-notify@X.Y.Z` to npmjs.
+verifies the package version, builds and publishes an immutable relay image
+to GHCR, backs up SQLite, deploys the relay, and verifies public readiness.
+Install the OpenCode plugin separately from a local build.
 
 Before enabling the workflow, create the `production` GitHub Environment and
 configure these secrets and variables:
@@ -205,14 +116,6 @@ configure these secrets and variables:
 | `DEPLOY_KNOWN_HOSTS` | secret | Pinned SSH host key for the VPS |
 | `DEPLOY_HOST` | variable | VPS hostname or IP address |
 | `DEPLOY_USER` | variable | SSH account with the restricted deploy key |
-
-For npm, configure a [trusted publisher](https://docs.npmjs.com/trusted-publishers/)
-on `@nomli/opencode-notify` for `MysticalHeat/opencode-notify`, `release.yml`,
-environment `production`, with direct publish permission. If the package doesn't
-exist on npm yet, its owner can provide a short-lived granular publish token for
-the `@nomli` scope with bypass-2FA enabled as the `production` environment
-secret `NPM_PUBLISH_TOKEN` for the first release. After verification, configure
-trusted publishing and remove the bootstrap token.
 
 The Telegram token does not enter GitHub Actions. Keep it in the existing
 `/opt/opencode-notify/relay.env` on the VPS with mode `0600`:
@@ -397,24 +300,6 @@ endpoint.
 
 Note: `drop_pending_updates=true` discards updates queued during the
 transition to avoid replay storms.
-
----
-
-## Deferred plugin updater (Linux)
-
-The updater checks npmjs hourly, but never interrupts an active OpenCode
-process. It installs a new exact version after OpenCode is closed; the next
-normal OpenCode start loads it.
-
-```bash
-mkdir -p ~/.config/systemd/user
-cp deploy/systemd/opencode-notify-update.{service,timer} ~/.config/systemd/user/
-systemctl --user daemon-reload
-systemctl --user enable --now opencode-notify-update.timer
-```
-
-The included unit assumes the checkout is at `~/workspace/opencode-notify`.
-Adjust `WorkingDirectory` and `ExecStart` if it lives elsewhere.
 
 ---
 
