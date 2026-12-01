@@ -206,6 +206,14 @@ configure these secrets and variables:
 | `DEPLOY_HOST` | variable | VPS hostname or IP address |
 | `DEPLOY_USER` | variable | Restricted SSH deploy user |
 
+For npm, configure a [trusted publisher](https://docs.npmjs.com/trusted-publishers/)
+on `@nomli/opencode-notify` for `MysticalHeat/opencode-notify`, `release.yml`,
+environment `production`, with direct publish permission. If the package doesn't
+exist on npm yet, its owner can provide a short-lived granular publish token for
+the `@nomli` scope with bypass-2FA enabled as the `production` environment
+secret `NPM_PUBLISH_TOKEN` for the first release. After verification, configure
+trusted publishing and remove the bootstrap token.
+
 The Telegram token does not enter GitHub Actions. Store it only on the VPS in
 `/opt/opencode-notify/nomlihost.env` with mode `0600`:
 
