@@ -134,6 +134,9 @@ it. The built-in `/goal` emits a notice when the goal reports `complete` or
 including while the session is focused, and respect quiet hours. Questions and
 permission requests still go to `TELEGRAM_USER_ID`. Deploy the relay before installing the updated plugin;
 a relay without the channel configuration handles interactive requests as before.
+Before notifying Telegram about a question or permission request, the relay
+waits three seconds. If OpenCode resolves the request in that window, the bot
+sends nothing. This does not delay session or goal notices.
 
 Install `deploy/relay-release.sh` as `/usr/local/sbin/opencode-notify-release`
 on the VPS. Add the dedicated key with
