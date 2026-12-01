@@ -41,7 +41,13 @@ since input where those signals are available:
   terminal focus depend on the desktop/terminal. Telegram session results
   require OpenCode V2 and a configured relay channel.
 
-With the OpenCode V2 TUI plugin enabled, use `/notifications` or
+On Ubuntu GNOME, desktop banners include **Увидел** and **Напомнить через
+час** for results. Blocking questions and permissions offer only
+**Напомнить через час**; reply to the request in OpenCode. This requires
+the system `python3` with `python3-gi` and desktop notification action
+support. If actions are unavailable, the desktop banner still appears.
+
+With the OpenCode V2 TUI plugin enabled, you can also use `/notifications` or
 **OpenCode Notify: Notifications** in the command palette. Select a result and
 choose **Увидел** to dismiss it, or **Напомнить через час** to ask for one
 reminder. You can also postpone a question or permission before it escalates to

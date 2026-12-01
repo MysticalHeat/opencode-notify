@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import type { SessionNotice } from "@repo/protocol"
 import type { Plugin } from "@opencode/plugin"
+import type { DesktopNotificationAction, DesktopNotificationActions } from "./types.js"
 
 export interface CompletionReminder {
 	title: string
@@ -21,7 +22,6 @@ export interface InboxNotice {
 
 const HOUR_MS = 60 * 60_000
 const RETENTION_MS = 24 * HOUR_MS
-type InboxAction = "seen" | "later"
 type PersistedReminder = { notice: InboxNotice & { dueAt: number }; completion: CompletionReminder }
 type Entry = {
 	notice: InboxNotice
@@ -30,6 +30,7 @@ type Entry = {
 	remind(): void
 	completion?: CompletionReminder
 	changing?: boolean
+	desktop?: AbortController
 }
 
 export class NotificationInbox {
@@ -77,7 +78,14 @@ export class NotificationInbox {
 		return Boolean(entry && !entry.changing && !entry.notice.dueAt)
 	}
 
-	async act(id: string, action: InboxAction): Promise<boolean> {
+	desktopActions(id: string): DesktopNotificationActions | undefined {
+		const entry = this.entries.get(id)
+		if (!entry || !this.isReady(id)) return
+		entry.desktop ??= new AbortController()
+		return { request: entry.notice.request, signal: entry.desktop.signal, invoke: action => this.act(id, action) }
+	}
+
+	async act(id: string, action: DesktopNotificationAction): Promise<boolean> {
 		const entry = this.entries.get(id)
 		if (!entry || entry.changing) return false
 		if (action === "seen" && entry.notice.request) return false
@@ -99,6 +107,7 @@ export class NotificationInbox {
 				clearTimeout(entry.timer)
 				entry.notice.dueAt = dueAt
 				entry.timer = this.wakeAt(id, dueAt)
+				entry.desktop?.abort()
 			}
 			return true
 		} finally {
@@ -140,6 +149,7 @@ export class NotificationInbox {
 		if (!entry) return
 		clearTimeout(entry.timer)
 		this.entries.delete(id)
+		entry.desktop?.abort()
 	}
 
 	close(): void {
