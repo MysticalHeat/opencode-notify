@@ -201,10 +201,10 @@ configure these secrets and variables:
 
 | Name | Type | Purpose |
 |---|---|---|
-| `DEPLOY_SSH_KEY` | secret | Private key for the restricted deploy user on the VPS |
+| `DEPLOY_SSH_KEY` | secret | Private key restricted to the relay release command |
 | `DEPLOY_KNOWN_HOSTS` | secret | Pinned SSH host key for the VPS |
 | `DEPLOY_HOST` | variable | VPS hostname or IP address |
-| `DEPLOY_USER` | variable | Restricted SSH deploy user |
+| `DEPLOY_USER` | variable | SSH account with the restricted deploy key |
 
 For npm, configure a [trusted publisher](https://docs.npmjs.com/trusted-publishers/)
 on `@nomli/opencode-notify` for `MysticalHeat/opencode-notify`, `release.yml`,
@@ -214,8 +214,8 @@ the `@nomli` scope with bypass-2FA enabled as the `production` environment
 secret `NPM_PUBLISH_TOKEN` for the first release. After verification, configure
 trusted publishing and remove the bootstrap token.
 
-The Telegram token does not enter GitHub Actions. Store it only on the VPS in
-`/opt/opencode-notify/nomlihost.env` with mode `0600`:
+The Telegram token does not enter GitHub Actions. Keep it in the existing
+`/opt/opencode-notify/relay.env` on the VPS with mode `0600`:
 
 ```dotenv
 TELEGRAM_BOT_TOKEN=replace-with-a-rotated-token
@@ -232,10 +232,13 @@ including while the session is focused, and respect quiet hours. Questions and
 permission requests still go to `TELEGRAM_USER_ID`. Deploy the relay before installing the updated plugin;
 a relay without the channel configuration handles interactive requests as before.
 
-The deploy user must be allowed to run Docker and write only
-`/opt/opencode-notify`. Docker daemon access is effectively root-equivalent, so
-use a dedicated SSH key, pin the host key, and require an approval rule for the
-production environment.
+Install `deploy/relay-release.sh` as `/usr/local/sbin/opencode-notify-release`
+on the VPS. Add the dedicated key with
+`restrict,command="/usr/local/sbin/opencode-notify-release"` in `authorized_keys`.
+The command accepts only pinned digests from the relay's GHCR package. It keeps
+the host's existing `compose.yml`, writes the image to `release-image.yml`,
+and uses the current image for recovery if readiness fails. Require an
+approval rule for the production environment.
 
 ### Published GHCR image
 
@@ -285,8 +288,8 @@ reject newer schemas.
 
 ### Automated rollback
 
-Run the `Roll Back Relay` GitHub Actions workflow with an immutable image digest
-or known-good `release-vX.Y.Z` tag. It redeploys the existing production volume
+Run the `Roll Back Relay` GitHub Actions workflow with a known-good full
+GHCR image digest. It redeploys the existing production volume
 and waits for the health check. Restore the pre-deploy backup rather than doing
 a plain image rollback when the failed release migrated SQLite.
 
