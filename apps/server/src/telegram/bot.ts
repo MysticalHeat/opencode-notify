@@ -465,7 +465,8 @@ export function createBotAdapter(
         goal_paused: "⏸ Цель на паузе",
       };
       const session = notice.title ?? notice.sessionId;
-      await bot.api.sendMessage(sessionChannelId, `${headings[notice.outcome]}\nSession: ${session}`, {
+      const heading = notice.reminder ? `Reminder: ${headings[notice.outcome]}` : headings[notice.outcome];
+      await bot.api.sendMessage(sessionChannelId, `${heading}\nSession: ${session}`, {
         link_preview_options: { is_disabled: true },
       });
     },

@@ -2,6 +2,8 @@ import type { PluginInput } from "@opencode-ai/plugin"
 import type { Event } from "@opencode-ai/sdk"
 import type { SessionNotice } from "@repo/protocol"
 import type { IRelayBridge } from "./relay-bridge.js"
+import type { DesktopPresence } from "./desktop-presence.js"
+import type { NotificationInbox } from "./notification-inbox.js"
 
 export type NotifyEventType =
 	| "tool.execute.before"
@@ -87,9 +89,10 @@ export interface NotifyDeps {
 	env?: EnvironmentVariables
 	terminal?: TerminalDetectDeps
 	relayBridge?: IRelayBridge
-	publishSessionNotice?: (notice: SessionNotice) => Promise<void>
+	publishSessionNotice?: (notice: SessionNotice) => Promise<void | "unavailable">
+	smartDelivery?: { desktopPresence(): Promise<DesktopPresence>; inbox?: NotificationInbox }
 	/** Return true only for confirmed active presence; false/undefined means absent or unknown. */
-	presence?: { isActive(sessionId: string): boolean | undefined }
+	presence?: { isActive(sessionId: string): boolean | undefined; hasLocalTui?(): boolean }
 }
 
 export type EventLike = Event & { type?: string; properties?: unknown }

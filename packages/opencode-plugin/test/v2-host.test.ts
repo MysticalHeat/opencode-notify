@@ -11,6 +11,7 @@ import { Service } from "@opencode/client/service"
 import { EventEmitter } from "node:events"
 import { pathToFileURL } from "node:url"
 import { presenceRpc } from "../src/presence-rpc.js"
+import type { InboxNotice } from "../src/notification-inbox.js"
 
 const binary = process.env.OPENCODE_V2_TEST_BINARY
 const built = process.env.OPENCODE_V2_TEST_DIST
@@ -100,23 +101,44 @@ describe.skipIf(!binary || !built)("isolated OpenCode v2 host", () => {
 		expect(rpcInfo.token.length).toBeGreaterThan(20)
 		const tui = (await import(pathToFileURL(join(pkg, "dist", "tui.js")).href)).default
 		const renderer = new EventEmitter()
-		const stopTui = await tui.setup({ client, renderer, location: { directory: project }, options: automaticPresence ? {} : { socketPath: presenceSocket }, ui: { router: { current: () => ({ type: "session", sessionID: session.id }) } } })
+		let notificationsCommand: (() => Promise<void>) | undefined
+		const toastMessages: string[] = []
+		const stopTui = await tui.setup({
+			client, renderer, location: { directory: project }, options: automaticPresence ? {} : { socketPath: presenceSocket },
+			keymap: { layer(factory: () => { commands: Array<{ id: string; run: () => Promise<void> }> }) {
+				notificationsCommand = factory().commands.find(command => command.id === "nomli.notify.notifications")?.run
+			} },
+			ui: {
+				router: { current: () => ({ type: "session", sessionID: session.id }) },
+				dialog: { select: async ({ options }: { options: Array<{ value: string; description?: string }> }) => {
+					return options.find(option => option.value === "later" || option.description?.includes("Active"))?.value
+				} },
+				toast: { show: ({ message }: { message: string }) => toastMessages.push(message) },
+			},
+		})
 		await viWait(() => renderer.listenerCount("focus") > 0, () => logs)
 		renderer.emit("focus")
 		await new Promise(r => setTimeout(r, 350))
 		const activeForm = await client.session.form.create({ sessionID: session.id, title: "Active", fields: [{ key: "answer", type: "string", options: [{ value: "yes", label: "Yes" }] }] })
+		const rpc = client.rpc(presenceRpc)
+		const rpcOptions = { location: { directory: project } }
+		const list = async () => (await rpc.notifications({}, rpcOptions) as { notices: InboxNotice[] }).notices
+		await viWait(async () => (await list()).some(notice => notice.request && notice.description.includes("Active")), () => logs)
+		const activeNotice = (await list()).find(notice => notice.description.includes("Active"))!
+		expect(await rpc.act({ id: activeNotice.id, action: "seen" }, rpcOptions)).toEqual({ accepted: false })
+		expect(notificationsCommand).toBeDefined()
+		await notificationsCommand?.()
+		expect(toastMessages).toContain("Напомню через час")
+		expect((await list()).find(notice => notice.id === activeNotice.id)?.dueAt).toBeGreaterThan(Date.now())
 		const stagedPermission = standalone ? client.permission.create({ sessionID: session.id, action: "bash", resources: ["test-command"] }) : undefined
 		await new Promise(r => setTimeout(r, 350))
 		expect(messages.some(m => m.type === "request_upsert" && (m.payload as Record<string, unknown>).requestId === activeForm.id)).toBe(false)
 		if (standalone) expect(messages.some(m => m.type === "request_upsert" && (m.payload as Record<string, unknown>).permission)).toBe(false)
 		renderer.emit("blur")
-		if (standalone) {
-			await new Promise(r => setTimeout(r, 1300))
-			expect(messages.some(m => m.type === "request_upsert" && (m.payload as Record<string, unknown>).requestId === activeForm.id)).toBe(false)
-		} else {
-			await viWait(() => messages.some(m => m.type === "request_upsert" && (m.payload as Record<string, unknown>).requestId === activeForm.id), () => logs)
-		}
+		await new Promise(r => setTimeout(r, 5300))
+		expect(messages.some(m => m.type === "request_upsert" && (m.payload as Record<string, unknown>).requestId === activeForm.id)).toBe(false)
 		await client.session.form.cancel({ sessionID: session.id, formID: activeForm.id })
+		await viWait(async () => !(await list()).some(notice => notice.id === activeNotice.id), () => logs)
 		stopTui?.()
 		if (!standalone) {
 		const multiField = await client.session.form.create({ sessionID: session.id, title: "Two questions", fields: [{ key: "first", type: "string" }, { key: "second", type: "string" }] })

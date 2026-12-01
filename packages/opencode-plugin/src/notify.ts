@@ -13,6 +13,8 @@ import type {
 import { canUseCmuxNotification, sendCmuxNotification, sendDesktopNotification, sendNotificationWithFallback } from "./backend.js"
 import { detectTerminalInfo } from "./focus.js"
 import { resolveNotificationDelays } from "./config.js"
+import type { DesktopPresence } from "./desktop-presence.js"
+import type { CompletionReminder } from "./notification-inbox.js"
 
 const DEDUPE_WINDOW_MS = 1500
 
@@ -320,11 +322,15 @@ export function createNotifyPlugin(
 		const tracker = createDedupeTracker()
 		const terminalInfo = await detectTerminalInfo(terminalDeps)
 		const relayBridge = deps?.relayBridge
+		const smart = deps?.smartDelivery
+		const inbox = smart?.inbox
 
 		relayBridge?.start?.()
-		const pending = new Map<string, { event: EventLike; timer: ReturnType<typeof setTimeout>; started: number; type: PluginEventType; sessionID: string }>()
+		type Schedule = { event: EventLike; timer: ReturnType<typeof setTimeout>; started: number; type: PluginEventType; sessionID: string }
+		const pending = new Map<string, Schedule>()
 		const delivered = new Map<string, object>()
 		const aliases = new Map<string, string>()
+		const requestNotices = new Map<string, string>()
 		let disposed = false
 		const clearPending = (key: string) => {
 			const item = pending.get(key)
@@ -332,45 +338,140 @@ export function createNotifyPlugin(
 			pending.delete(key)
 		}
 
-		async function deliverNotification(event: EventLike, normalizedType: PluginEventType, valid: () => boolean = () => true): Promise<void> {
-			if (config.quietHours?.enabled && inQuietHours({ start: config.quietHours.start ?? "22:00", end: config.quietHours.end ?? "08:00" })) return
-			const { skip, session } = await shouldSkipChildSession(normalizedType, event, config, input.client)
-			if (skip || disposed || !valid()) return
+		function quiet(): boolean {
+			return config.quietHours?.enabled === true && inQuietHours({ start: config.quietHours.start ?? "22:00", end: config.quietHours.end ?? "08:00" })
+		}
 
-			const info = summarizeEvent(normalizedType, event, config, session)
-			const eventId = toText(getProps(event)?.sessionNoticeId)
-			if (eventId && (normalizedType === "session.idle" || normalizedType === "session.error" || normalizedType === "goal.paused")) {
-				// V2 execution events can reach more than one plugin instance.
-				if (!session.directory || resolve(session.directory) !== resolve(input.directory)) return
-				let outcome: SessionNotice["outcome"] = "succeeded"
-				if (normalizedType === "session.error") outcome = "failed"
-				else if (normalizedType === "goal.paused") outcome = "goal_paused"
-				else if (getProps(event)?.goalCompleted === true) outcome = "goal_succeeded"
-				void deps?.publishSessionNotice?.({
-					eventId,
-					sessionId: info.sessionID,
-					outcome,
-					title: session.title?.slice(0, 256),
-				})
-			}
+		function active(sessionID: string): boolean {
+			try { return deps?.presence?.isActive(sessionID) === true } catch { return false }
+		}
 
-			await sendNotificationWithFallback({
+		async function desktopState(): Promise<DesktopPresence> {
+			try { return await smart?.desktopPresence() ?? "unknown" } catch { return "unknown" }
+		}
+
+		function showDesktop(info: CompletionReminder, { reminder = false, actions = false } = {}) {
+			const title = reminder ? `Reminder: ${info.title}` : info.title
+			const body = actions ? `${info.message}\n\nOpenCode: /notifications` : info.message
+			return sendNotificationWithFallback({
 				preferCmux: canUseCmuxNotification(env, deps?.resolveExecutable),
 				tryCmuxNotify: () =>
 					sendCmuxNotification(
-						{ title: info.title, subtitle: info.context, body: info.message },
+						{ title, subtitle: info.context, body },
 						{ spawnProcess: deps?.spawnProcess },
 					),
 				sendNodeNotify: () =>
 					sendDesktopNotification({
-						title: info.title,
+						title,
 						subtitle: info.context,
-						body: info.message,
+						body,
 						sound: info.sound,
 						activate: isDarwin(terminalDeps.platform) && Boolean(terminalInfo.bundleId),
 						bundleId: isDarwin(terminalDeps.platform) ? terminalInfo.bundleId : undefined,
 					}),
 			})
+		}
+
+		function publish(notice: SessionNotice | undefined): Promise<boolean> {
+			if (!notice || !deps?.publishSessionNotice) return Promise.resolve(false)
+			return deps.publishSessionNotice(notice).then(result => result !== "unavailable")
+		}
+
+		async function routeCompletion(info: CompletionReminder, valid: () => boolean, options: { reminder?: boolean; actions?: boolean } = {}) {
+			const state = await desktopState()
+			const current = () => !disposed && valid()
+			if (!current()) return
+			if (state === "away" || state === "headless") {
+				if (!await publish(info.notice) && current()) await showDesktop(info, options)
+			} else if (options.reminder || !active(info.sessionID)) {
+				const sent = await showDesktop(info, options)
+				if (!sent && current()) await publish(info.notice)
+			}
+		}
+
+		function remindCompletion(completion: CompletionReminder, id: string) {
+			const notice = completion.notice && { ...completion.notice, eventId: `reminder:${id}`, reminder: true }
+			void routeCompletion({ ...completion, notice }, () => true, { reminder: true })
+		}
+
+		async function deliverNotification(event: EventLike, type: PluginEventType, valid: () => boolean = () => true): Promise<void> {
+			if (quiet()) return
+			const { skip, session } = await shouldSkipChildSession(type, event, config, input.client)
+			if (skip || disposed || !valid()) return
+			const info = summarizeEvent(type, event, config, session)
+			const props = getProps(event)
+			const eventId = toText(props?.sessionNoticeId)
+			let notice: SessionNotice | undefined
+			if (eventId && (type === "session.idle" || type === "session.error" || type === "goal.paused")) {
+				// V2 execution events can reach more than one plugin instance.
+				if (!session.directory || resolve(session.directory) !== resolve(input.directory)) return
+				let outcome: SessionNotice["outcome"] = "succeeded"
+				if (type === "session.error") outcome = "failed"
+				else if (type === "goal.paused") outcome = "goal_paused"
+				else if (props?.goalCompleted === true) outcome = "goal_succeeded"
+				notice = { eventId, sessionId: info.sessionID, outcome, title: session.title?.slice(0, 256) }
+			}
+			if (!smart) {
+				void publish(notice)
+				await showDesktop(info)
+				return
+			}
+
+			const description = [info.context, info.message].filter(Boolean).join(" · ")
+			const completion = { ...info, notice }
+			const inboxId = inbox?.add(info.title, description, false, () => {}, id => remindCompletion(completion, id), completion)
+			await routeCompletion(completion, () => valid() && (!inboxId || inbox?.isReady(inboxId) === true), { actions: Boolean(inboxId) })
+		}
+
+		function offerRequest(item: Schedule): boolean {
+			return relayBridge?.offerRequest?.(item.event) === true
+		}
+
+		function finishRequest(key: string, item: Schedule): void {
+			if (pending.get(key) !== item) return
+			clearPending(key)
+			delivered.set(key, item)
+		}
+
+		async function deliverSmartRequest(key: string, item: Schedule): Promise<void> {
+			const valid = () => !disposed && pending.get(key) === item
+			const state = await desktopState()
+			if (!valid()) return
+			const away = state === "away" || state === "headless"
+			const sendToRelay = () => {
+				if (!offerRequest(item)) return false
+				inbox?.remove(requestNotices.get(key))
+				requestNotices.delete(key)
+				finishRequest(key, item)
+				return true
+			}
+			if (away && sendToRelay()) return
+			const info = summarizeEvent(item.type, item.event, config, {})
+			const id = inbox?.add(info.title, [info.context, info.message].filter(Boolean).join(" · "), true,
+				() => clearTimeout(item.timer),
+				() => {
+					requestNotices.delete(key)
+					if (!valid()) return
+					void (async () => {
+						const current = await desktopState()
+						if (!valid()) return
+						if ((current === "away" || current === "headless") && offerRequest(item)) {
+							finishRequest(key, item)
+							return
+						}
+						finishRequest(key, item)
+						const sent = await showDesktop(info, { reminder: true })
+						if (!sent && !disposed && delivered.get(key) === item) offerRequest(item)
+					})()
+				})
+			if (id) requestNotices.set(key, id)
+			item.timer = setTimeout(() => {
+				if (valid() && !sendToRelay() && !id) finishRequest(key, item)
+			}, Math.max(0, item.started + delays.activeMaxMs - Date.now()))
+			if (!quiet() && (away || !active(item.sessionID))) {
+				const sent = await showDesktop(info, { actions: Boolean(id) })
+				if (!sent && valid() && !inbox?.isSnoozed(id)) sendToRelay()
+			}
 		}
 
 		function handleEvent(event: EventLike): void {
@@ -392,6 +493,8 @@ export function createNotifyPlugin(
 					const key = aliases.get(alias) ?? alias
 					clearPending(key)
 					delivered.delete(key)
+					inbox?.remove(requestNotices.get(key))
+					requestNotices.delete(key)
 					for (const [name, target] of aliases) if (target === key) aliases.delete(name)
 				}
 				relayBridge?.handleEvent(event)
@@ -421,16 +524,21 @@ export function createNotifyPlugin(
 			}
 			if (requestKind && delivered.has(key)) return
 			const started = Date.now()
+			let deliveryStarted = false
 			const run = () => {
 				const item = pending.get(key)
 				if (!item || disposed) return
-				let active = false
-				try { active = deps?.presence?.isActive(item.sessionID) === true } catch { /* unknown */ }
-				if (!requestKind && active) {
+				if (smart && requestKind) {
+					deliveryStarted = true
+					void deliverSmartRequest(key, item)
+					return
+				}
+				const focused = active(item.sessionID)
+				if (!smart && !requestKind && focused) {
 					pending.delete(key)
 					return
 				}
-				if (requestKind && active && Date.now() - item.started < delays.activeMaxMs) {
+				if (requestKind && focused && Date.now() - item.started < delays.activeMaxMs) {
 					item.timer = setTimeout(run, Math.min(1000, delays.activeMaxMs - (Date.now() - item.started)))
 					return
 				}
@@ -443,15 +551,27 @@ export function createNotifyPlugin(
 				})
 			}
 			const timer = setTimeout(run, requestKind ? delays.requestMs : delays.idleMs)
-			pending.set(key, { event, timer, started, type, sessionID })
+			const item = { event, timer, started, type, sessionID }
+			pending.set(key, item)
+			if (smart && requestKind && relayBridge?.offerRequest && delays.requestMs > 0) {
+				void desktopState().then(state => {
+					if (deliveryStarted || pending.get(key) !== item || (state !== "away" && state !== "headless")) return
+					if (offerRequest(item)) finishRequest(key, item)
+				})
+			}
 		}
 
+		await inbox?.restore(remindCompletion).catch(() => {
+			console.warn("OpenCode Notify could not restore saved reminders")
+		})
 		return {
 			dispose: async () => {
 				disposed = true
 				for (const key of pending.keys()) clearPending(key)
 				delivered.clear()
 				aliases.clear()
+				requestNotices.clear()
+				inbox?.close()
 			},
 			event: async ({ event }) => {
 				await handleEvent(event as EventLike)

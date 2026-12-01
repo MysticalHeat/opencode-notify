@@ -3,7 +3,10 @@ import { createNotifyPlugin } from "../src/notify.js"
 import { RelayBridge } from "../src/relay-bridge.js"
 import { loadConfig, type FsAbstraction } from "../src/config.js"
 import { normalizeV2Event } from "../src/v2.js"
+import { NotificationInbox } from "../src/notification-inbox.js"
+import type { DesktopPresence } from "../src/desktop-presence.js"
 import type { PluginInput } from "@opencode-ai/plugin"
+import type { SessionNotice } from "@repo/protocol"
 
 vi.mock("../src/backend.js", () => ({
 	canUseCmuxNotification: () => false,
@@ -231,6 +234,152 @@ describe("unified scheduling", () => {
 		expect(relay.handleEvent).toHaveBeenCalledTimes(1)
 		await vi.advanceTimersByTimeAsync(1)
 		expect(relay.handleEvent).toHaveBeenCalledTimes(2)
+		await plugin.dispose?.()
+	})
+})
+
+describe("smart delivery", () => {
+	beforeEach(() => {
+		vi.useFakeTimers()
+		vi.mocked(sendDesktopNotification).mockReset().mockResolvedValue(true)
+	})
+	afterEach(() => { vi.useRealTimers() })
+
+	async function setup(initial: DesktopPresence, focused = false) {
+		let presence = initial
+		const inbox = new NotificationInbox()
+		const relay = { start: vi.fn(), stop: vi.fn(), handleEvent: vi.fn(), offerRequest: vi.fn().mockReturnValue(true) }
+		const publishSessionNotice = vi.fn<(notice: SessionNotice) => Promise<void | "unavailable">>().mockResolvedValue(undefined)
+		const plugin = await createNotifyPlugin(undefined, {
+			relayBridge: relay,
+			publishSessionNotice,
+			presence: { isActive: () => focused },
+			smartDelivery: { inbox, desktopPresence: async () => presence },
+		})({
+			directory: "/project",
+			client: { session: { get: async () => ({ title: "Example", location: { directory: "/project" } }) } },
+		} as unknown as PluginInput)
+		const emit = (type: string, properties: object) => plugin.event!({ event: { type, properties } } as never)
+		const complete = (eventId = "done") => emit("session.idle", { sessionID: "s", sessionNoticeId: eventId })
+		const ask = (requestID = "q") => emit("question.asked", { sessionID: "s", requestID, question: "What next?" })
+		const answer = (requestID = "q") => emit("question.replied", { sessionID: "s", requestID })
+		return { plugin, inbox, relay, publishSessionNotice, complete, ask, answer, move: (next: DesktopPresence) => { presence = next } }
+	}
+
+	it("sends a completion straight to Telegram when the screen is locked, even if the session is focused", async () => {
+		const { complete, publishSessionNotice, plugin } = await setup("away", true)
+		await complete()
+		await vi.advanceTimersByTimeAsync(7000)
+		expect(publishSessionNotice).toHaveBeenCalledExactlyOnceWith({ eventId: "done", sessionId: "s", outcome: "succeeded", title: "Example" })
+		expect(sendDesktopNotification).not.toHaveBeenCalled()
+		await plugin.dispose?.()
+	})
+
+	it("shows a completion locally when presence is unknown and never escalates just because it was ignored", async () => {
+		const { complete, publishSessionNotice, inbox, plugin } = await setup("unknown")
+		await complete()
+		await vi.advanceTimersByTimeAsync(60_000)
+		expect(sendDesktopNotification).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ body: expect.stringContaining("/notifications") }))
+		expect(publishSessionNotice).not.toHaveBeenCalled()
+		expect(await inbox.act(inbox.list()[0]!.id, "seen")).toBe(true)
+		expect(inbox.list()).toEqual([])
+		await plugin.dispose?.()
+	})
+
+	it("keeps focused completions available to snooze and uses current presence at the deadline", async () => {
+		const { complete, publishSessionNotice, inbox, move, plugin } = await setup("present", true)
+		await complete()
+		await vi.advanceTimersByTimeAsync(7000)
+		expect(sendDesktopNotification).not.toHaveBeenCalled()
+		expect(await inbox.act(inbox.list()[0]!.id, "later")).toBe(true)
+		expect(await inbox.act(inbox.list()[0]!.id, "later")).toBe(false)
+		move("away")
+		await vi.advanceTimersByTimeAsync(3_599_999)
+		expect(publishSessionNotice).not.toHaveBeenCalled()
+		await vi.advanceTimersByTimeAsync(1)
+		expect(publishSessionNotice).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+			eventId: expect.stringMatching(/^reminder:/), sessionId: "s", reminder: true,
+		}))
+		expect(sendDesktopNotification).not.toHaveBeenCalled()
+		expect(inbox.list()).toEqual([])
+		await plugin.dispose?.()
+	})
+
+	it("cancels a snoozed completion when it is marked seen", async () => {
+		const { complete, publishSessionNotice, inbox, move, plugin } = await setup("present")
+		await complete()
+		await vi.advanceTimersByTimeAsync(7000)
+		const id = inbox.list()[0]!.id
+		expect(await inbox.act(id, "later")).toBe(true)
+		expect(await inbox.act(id, "seen")).toBe(true)
+		move("headless")
+		await vi.advanceTimersByTimeAsync(3_600_000)
+		expect(publishSessionNotice).not.toHaveBeenCalled()
+		expect(sendDesktopNotification).toHaveBeenCalledOnce()
+		await plugin.dispose?.()
+	})
+
+	it("falls back to desktop when the relay has no completion channel", async () => {
+		const { complete, publishSessionNotice, plugin } = await setup("away")
+		publishSessionNotice.mockResolvedValue("unavailable")
+		await complete()
+		await vi.advanceTimersByTimeAsync(7000)
+		expect(sendDesktopNotification).toHaveBeenCalledOnce()
+		await plugin.dispose?.()
+	})
+
+	it("gives a blocking question time to be answered locally and only escalates an unresolved one", async () => {
+		const { ask, answer, relay, plugin } = await setup("present")
+		await ask("answered")
+		await ask("unanswered")
+		await vi.advanceTimersByTimeAsync(10_000)
+		expect(sendDesktopNotification).toHaveBeenCalledTimes(2)
+		expect(relay.offerRequest).not.toHaveBeenCalled()
+		await answer("answered")
+		await vi.advanceTimersByTimeAsync(20_000)
+		expect(relay.offerRequest).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+			properties: expect.objectContaining({ requestID: "unanswered" }),
+		}))
+		await plugin.dispose?.()
+	})
+
+	it("routes an away request to Telegram without waiting for a local response", async () => {
+		const { ask, relay, plugin } = await setup("away", true)
+		await ask()
+		await vi.advanceTimersByTimeAsync(0)
+		expect(relay.offerRequest).toHaveBeenCalledOnce()
+		await vi.advanceTimersByTimeAsync(30_000)
+		expect(relay.offerRequest).toHaveBeenCalledOnce()
+		expect(sendDesktopNotification).not.toHaveBeenCalled()
+		await plugin.dispose?.()
+	})
+
+	it("postpones request escalation and cancels the reminder upon a local reply", async () => {
+		const { ask, answer, inbox, relay, move, plugin } = await setup("present", true)
+		await ask()
+		await vi.advanceTimersByTimeAsync(10_000)
+		const id = inbox.list()[0]!.id
+		expect(await inbox.act(id, "seen")).toBe(false)
+		expect(await inbox.act(id, "later")).toBe(true)
+		move("away")
+		await vi.advanceTimersByTimeAsync(30_000)
+		expect(relay.offerRequest).not.toHaveBeenCalled()
+		await answer()
+		await vi.advanceTimersByTimeAsync(3_600_000)
+		expect(relay.offerRequest).not.toHaveBeenCalled()
+		expect(sendDesktopNotification).not.toHaveBeenCalled()
+		expect(inbox.list()).toEqual([])
+		await plugin.dispose?.()
+	})
+
+	it("reminds locally without automatically escalating a snoozed request a second time", async () => {
+		const { ask, inbox, relay, plugin } = await setup("unknown", true)
+		await ask()
+		await vi.advanceTimersByTimeAsync(10_000)
+		expect(await inbox.act(inbox.list()[0]!.id, "later")).toBe(true)
+		await vi.advanceTimersByTimeAsync(3_630_000)
+		expect(sendDesktopNotification).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ title: "Reminder: Need answer" }))
+		expect(relay.offerRequest).not.toHaveBeenCalled()
 		await plugin.dispose?.()
 	})
 })

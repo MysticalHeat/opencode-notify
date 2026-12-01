@@ -26,7 +26,32 @@ export default plugin
 
 ## Notification timing and presence
 
-By default, idle notifications wait 7 seconds and are cancelled if the session becomes busy or a new user message arrives; they are suppressed if the session is confirmed active at the deadline. Questions and permissions wait at least 10 seconds. When the session is confirmed active, they remain pending until it is no longer confirmed active, up to 30 seconds from the original event. Errors are immediate. Repeated events do not restart the delay, and matching replies or rejections cancel pending requests and are forwarded to the relay.
+The installed plugin selects a channel using session focus, screen lock and time
+since input where those signals are available:
+
+- Session results wait 7 seconds by default (terminal errors are immediate).
+  They stay in OpenCode when you are in the relevant session, go to the desktop
+  when you're working elsewhere, and go to the configured Telegram channel
+  when the desktop is locked, headless or idle for at least two minutes.
+  Results are never repeated automatically just because you ignored a banner.
+- Questions and permissions that can be answered through the relay go straight
+  to Telegram when you're away. Otherwise the plugin waits 10 seconds before
+  showing a local banner if needed, and escalates to Telegram after 30 seconds
+  from the original event if the request is still unresolved. Answering or
+  rejecting a request cancels the escalation and any explicit reminder.
+- If the OS does not provide an away signal, local delivery is preferred.
+  Input idle time is available on GNOME and on macOS; screen-lock detection and
+  terminal focus depend on the desktop/terminal. Telegram session results
+  require OpenCode V2 and a configured relay channel.
+
+With the OpenCode V2 TUI plugin enabled, use `/notifications` or
+**OpenCode Notify: Notifications** in the command palette. Select a result and
+choose **Увидел** to dismiss it, or **Напомнить через час** to ask for one
+reminder. You can also postpone a question or permission before it escalates to
+Telegram. At the deadline the plugin checks presence again and selects a
+channel. Explicit reminders can fire during quiet hours. Snoozed results are
+saved by OpenCode and restored when the project plugin loads again. The inbox
+and pending questions or permissions are tied to the running session.
 
 The shared desktop and relay scheduling delays can be set in the existing configuration file, under `desktop.delays`:
 
@@ -40,6 +65,14 @@ The shared desktop and relay scheduling delays can be set in the existing config
 
 Each value is an integer in milliseconds between 0 and 2147483647. `activeMaxMs` is measured from the original request event and must be at least `requestMs`. Fields may be omitted to use their defaults; existing configurations need no changes. The same `delays` object can be passed directly to `createNotifyPlugin`.
 
-Integrators can provide session presence through `createNotifyPlugin(config, { presence: { isActive(sessionId) { ... } } })`. The callback is synchronous: return `true` only when the specific session is confirmed active, `false` when known inactive, or `undefined` when unknown. Missing callbacks, unknown values and exceptions fail open. While a request is pending after 10 seconds, presence is polled once per second. For example, a `PresenceBroker` can be adapted with `isActive: id => broker.status(id) === "focused"`.
+Integrators using `createNotifyPlugin(config, { presence: { isActive(sessionId) { ... } } })`
+without the runtime can supply their own session-focus signal. Return `true`
+only when the specific session is confirmed active, `false` when known
+inactive, or `undefined` when unknown. For example, a `PresenceBroker` can be
+adapted with `isActive: id => broker.status(id) === "focused"`.
 
-The default runtime also supports a companion TUI plugin, registered separately in `tui.json`, for local session-presence detection. For a local checkout, add the absolute path to `packages/opencode-plugin/dist/tui.js` to its `plugin` array; published packages can use `@nomli/opencode-notify/tui`. Restart OpenCode after registration. Presence detection requires a supported local transport and terminal focus reporting. Remote, ambiguous, and unknown connections fail open and continue to receive notifications. The WebSocket relay carries actionable questions and permissions. On OpenCode V2, session and goal completions and terminal failures can also be published to a Telegram channel configured on the relay. Request matching depends on session and request IDs (or a shared tool call ID); events without matching identifiers cannot reliably be correlated.
+For the V2 companion TUI plugin, add the package (or the absolute path to a
+local build directory containing `package.json` and `dist/tui.js`) to `plugins`
+in `~/.config/opencode/cli.json`. Local session focus requires a supported
+local transport and terminal focus reporting. Request matching depends on
+session and request IDs (or a shared tool call ID).

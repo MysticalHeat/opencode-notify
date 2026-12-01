@@ -23,6 +23,7 @@ export interface IRelayBridge {
 	start(): void
 	stop(): void
 	handleEvent(event: { type?: string; properties?: unknown }): void
+	offerRequest?(event: { type?: string; properties?: unknown }): boolean
 }
 
 export type RelayClientFactory = (opts: RelayClientOptions) => IRelayClient
@@ -60,6 +61,7 @@ export class RelayBridge {
 	private readonly sessionId: string
 	private readonly factory: RelayClientFactory
 	private pairingCode: string | undefined
+	private paired: boolean
 	private readonly onPairingFailure: ((reason: string) => void) | undefined
 	private readonly onTokenIssued: ((token: string | undefined, clientId: string) => void | Promise<void>) | undefined
 
@@ -69,6 +71,7 @@ export class RelayBridge {
 		this.clientId = deps.clientId
 		this.sessionId = deps.sessionId
 		this.pairingCode = deps.pairingCode
+		this.paired = Boolean(deps.config.relay?.clientToken)
 		this.onPairingFailure = deps.onPairingFailure
 		this.onTokenIssued = deps.onTokenIssued
 		this.factory = deps.relayClientFactory ?? defaultRelayClientFactory
@@ -89,6 +92,7 @@ export class RelayBridge {
 			onPairingFailure: this.onPairingFailure,
 			onTokenIssued: async (token, clientId) => {
 				this.clientId = clientId
+				if (token) this.paired = true
 				await this.onTokenIssued?.(token, clientId)
 			},
 			onDecision: (decision) => {
@@ -122,6 +126,14 @@ export class RelayBridge {
 			this.relayClient.sendUpsert(upsert)
 			return
 		}
+	}
+
+	offerRequest(event: { type?: string; properties?: unknown }): boolean {
+		if (!this.paired || !this.relayClient) return false
+		const upsert = eventToUpsert(event, this.clientId)
+		if (!upsert) return false
+		this.relayClient.sendUpsert(upsert)
+		return true
 	}
 
 	private async processDecision(decision: DecisionMessage): Promise<void> {
